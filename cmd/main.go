@@ -13,6 +13,8 @@ func main() {
 	myFigure := figure.NewFigure("Go Comal", "", true)
 	myFigure.Print()
 
+	autoNumber := false
+
 	reader := bufio.NewReader(os.Stdin)
 	for {
 		fmt.Print("> ")
