@@ -23,8 +23,8 @@ var tests = []struct {
 		err:      nil,
 	},
 	{
-		src:      "10 exit ,-1",
-		response: []any{LineNumber(10), EXIT, NNG, -1},
+		src:      "10 exit ,-1, \"Hurz\" muckefuck",
+		response: []any{LineNumber(10), EXIT, NNG, -1, "\"Hurz\"", "muckefuck"},
 		err:      nil,
 	},
 	{
