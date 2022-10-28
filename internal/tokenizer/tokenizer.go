@@ -13,6 +13,28 @@ const (
 	NNG Number = iota // no number given
 )
 
+type Operator int
+
+const (
+	OP_PLUS     Operator = iota // +
+	OP_MINUS                    // -
+	OP_DIVISION                 // /
+	OP_MUL                      // *
+	OP_POWER                    // ^
+	OP_DIV                      // DIV
+	OP_MOD                      // MOD
+	OP_IN                       // IN
+	OP_AND                      // AND
+	OP_OR                       // OR
+	OP_GT                       // >
+	OP_LT                       // <
+	OP_NOT                      // !
+	OP_EQUAL                    // =
+	OP_GE                       // >=
+	OP_LE                       // <=
+	OP_UE                       // <>
+)
+
 type Token int
 
 const (
@@ -99,12 +121,16 @@ const (
 	LIST
 	LOAD
 	MERGE
+	NEW
 	PAGE
 	RENUM
 	RUN
 	SCAN
 	// extension by me
 	EXIT
+	PEEK
+	POKE
+	SYS
 )
 
 var tokens = []string{"ABS", "AND", "APPEND", "ATN",
@@ -126,9 +152,9 @@ var tokens = []string{"ABS", "AND", "APPEND", "ATN",
 	"VAL",
 	"WHEN", "WHILE", "WRITE", "WRITEONLY",
 	// interactive commands
-	"AUTO", "DEL", "LIST", "LOAD", "MERGE", "PAGE", "RENUM", "RUN", "SCAN",
+	"AUTO", "DEL", "LIST", "LOAD", "MEW", "MERGE", "PAGE", "RENUM", "RUN", "SCAN",
 	// extension by me
-	"EXIT",
+	"EXIT", "PEEK", "POKE", "SYS",
 }
 
 func (t Token) String() string {
