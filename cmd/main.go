@@ -2,35 +2,46 @@ package main
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 
 	"github.com/common-nighthawk/go-figure"
-	"github.com/willie68/gocomal/internal/tokenizer"
+	"github.com/willie68/gocomal/internal/repl"
 )
 
+// Version is set via ldflags during build (e.g., by goreleaser).
+var Version = "dev"
+
 func main() {
-	myFigure := figure.NewFigure("Go Comal", "", true)
-	myFigure.Print()
+	restoreCursor := setBlockCursor()
+	defer restoreCursor()
 
-	autoNumber := false
-
+	figure.NewFigure("Go Comal", "", true).Print()
+	fmt.Printf("Version %s\n", Version)
 	reader := bufio.NewReader(os.Stdin)
+	session := repl.NewSession(os.Stdout)
+	session.In = reader
+	prompt := "READY>"
 	for {
-		fmt.Print("> ")
+		fmt.Print(session.Prompt(prompt))
+		prompt = ">"
 		line, err := reader.ReadString('\n')
 		if err != nil {
-			fmt.Printf("err: %v\r\n", err)
-		}
-		tokens, err := tokenizer.Tokenize(line)
-		if err != nil {
-			fmt.Printf("err: %v\r\n", err)
-		}
-		if len(tokens) > 0 {
-			switch tokens[0] {
-			case tokenizer.EXIT:
-				os.Exit(0)
+			if errors.Is(err, io.EOF) {
+				fmt.Println()
+				return
 			}
+			fmt.Printf("err: %v\n", err)
+			return
+		}
+		quit, err := session.ExecuteLine(line)
+		if err != nil {
+			fmt.Printf("err: %v\n", err)
+		}
+		if quit {
+			return
 		}
 	}
 }

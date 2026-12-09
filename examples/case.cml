@@ -1,0 +1,16 @@
+0010 // CASE / WHEN / OTHERWISE
+0020 FOR f:=1 TO 10 DO
+0030   PRINT f,": ",
+0040   CASE f OF
+0050   WHEN 1
+0060     PRINT "one"
+0070   WHEN <=2
+0080     PRINT "at most 2"
+0090   WHEN 6,7
+0100     PRINT "six or seven"
+0110   WHEN >9
+0120     PRINT "greater than 9"
+0130   OTHERWISE
+0140     PRINT "none of these"
+0150   ENDCASE
+0160 ENDFOR

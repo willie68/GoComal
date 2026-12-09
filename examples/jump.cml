@@ -1,0 +1,4 @@
+0010 GOTO there
+0020 PRINT "no"
+0030 there:
+0040 PRINT "yes"

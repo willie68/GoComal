@@ -1,0 +1,323 @@
+package parser
+
+import "github.com/willie68/gocomal/internal/tokenizer"
+
+// Stmt ist eine Anweisung. nil bedeutet eine leere Zeile.
+type Stmt interface{ stmt() }
+
+// Expr ist ein Ausdruck.
+type Expr interface{ expr() }
+
+type PrintStmt struct {
+	Using Expr
+	Exprs []Expr
+	Tabs  []bool
+	Seps  []tokenizer.Kind
+	Trail bool
+}
+
+type ZoneStmt struct {
+	Width Expr
+}
+
+// LValue ist das Ziel einer Zuweisung, eines READ oder eines INPUT.
+type LValue struct {
+	Name  string
+	Index []Expr
+	Sub   *Substr
+}
+
+// Substr ist eine Teilzeichenkette name$(start:ende). Start oder Ende können fehlen.
+type Substr struct {
+	Start Expr
+	End   Expr
+}
+
+type AssignStmt struct {
+	Target LValue
+	Expr   Expr
+}
+
+type CallStmt struct {
+	Name string
+	Args []Expr
+}
+
+// Param ist ein PROC- oder FUNC-Parameter. Array meint name().
+type Param struct {
+	Name  string
+	Ref   bool
+	Array bool
+}
+
+type ProcStmt struct {
+	Name   string
+	Params []Param
+	IsFunc bool
+	Closed bool
+	After  int
+	End    int
+}
+
+type ImportItem struct {
+	Name  string
+	Array bool
+}
+
+type ImportStmt struct {
+	Items []ImportItem
+}
+
+type EndProcStmt struct {
+	Name   string
+	IsFunc bool
+}
+
+type ReturnStmt struct {
+	Expr Expr
+}
+
+type DimBound struct {
+	Low  Expr
+	High Expr
+}
+
+type DimItem struct {
+	Name   string
+	Bounds []DimBound
+	StrLen Expr
+}
+
+type DimStmt struct {
+	Items []DimItem
+}
+
+type InputStmt struct {
+	Prompt Expr
+	Vars   []LValue
+}
+
+type DataStmt struct {
+	Exprs []Expr
+}
+
+type ReadStmt struct {
+	Vars []LValue
+}
+
+type OpenStmt struct {
+	File  Expr
+	Name  Expr
+	Write bool
+}
+
+type CloseStmt struct {
+	Files []Expr
+}
+
+type ReadFileStmt struct {
+	File Expr
+	Vars []LValue
+}
+
+type WriteStmt struct {
+	File Expr
+	Vars []LValue
+}
+
+type RestoreStmt struct {
+	Label string
+	Pos   int
+}
+
+type GotoStmt struct {
+	Name   string
+	Target int
+}
+
+type LabelStmt struct {
+	Name string
+}
+
+type IfStmt struct {
+	Cond  Expr
+	Body  Stmt
+	Next  int
+	After int
+}
+
+type ElifStmt struct {
+	Cond  Expr
+	Next  int
+	After int
+}
+
+type ElseStmt struct {
+	After int
+}
+
+type EndIfStmt struct{}
+
+type CaseStmt struct {
+	Expr  Expr
+	Next  int
+	After int
+}
+
+type WhenStmt struct {
+	Op    tokenizer.Kind
+	Exprs []Expr
+	Next  int
+	After int
+}
+
+type OtherwiseStmt struct {
+	After int
+}
+
+type EndCaseStmt struct{}
+
+type TrapStmt struct {
+	Handler int
+	After   int
+}
+
+type HandlerStmt struct {
+	After int
+}
+
+type EndTrapStmt struct{}
+
+type RetryStmt struct{}
+
+type ForStmt struct {
+	Var     string
+	From    Expr
+	To      Expr
+	Step    Expr
+	HasStep bool
+	DownTo  bool
+	Body    Stmt
+	After   int
+}
+
+type EndForStmt struct {
+	Var string
+}
+
+type WhileStmt struct {
+	Cond  Expr
+	Body  Stmt
+	After int
+}
+
+type EndWhileStmt struct {
+	Head int
+}
+
+type RepeatStmt struct{}
+
+type UntilStmt struct {
+	Cond  Expr
+	Head  int
+	After int
+}
+
+type StopStmt struct {
+	Expr Expr
+}
+
+type EndStmt struct{}
+
+type NumberExpr struct {
+	Int     int64
+	Float   float64
+	IsFloat bool
+}
+
+type StringExpr struct {
+	Value string
+}
+
+type VarExpr struct {
+	Name string
+}
+
+type ApplyExpr struct {
+	Name string
+	Args []Expr
+}
+
+type SubstrExpr struct {
+	Name  string
+	Start Expr
+	End   Expr
+}
+
+type EodExpr struct{}
+
+type BuiltinExpr struct {
+	Op   tokenizer.Kind
+	Args []Expr
+}
+
+type UnaryExpr struct {
+	Op   tokenizer.Kind
+	Expr Expr
+}
+
+type BinaryExpr struct {
+	Op    tokenizer.Kind
+	Left  Expr
+	Right Expr
+}
+
+func (*PrintStmt) stmt()     {}
+func (*ZoneStmt) stmt()      {}
+func (*AssignStmt) stmt()    {}
+func (*IfStmt) stmt()        {}
+func (*ElifStmt) stmt()      {}
+func (*ElseStmt) stmt()      {}
+func (*EndIfStmt) stmt()     {}
+func (*CaseStmt) stmt()      {}
+func (*WhenStmt) stmt()      {}
+func (*OtherwiseStmt) stmt() {}
+func (*EndCaseStmt) stmt()   {}
+func (*TrapStmt) stmt()      {}
+func (*HandlerStmt) stmt()   {}
+func (*EndTrapStmt) stmt()   {}
+func (*RetryStmt) stmt()     {}
+func (*ForStmt) stmt()       {}
+func (*EndForStmt) stmt()    {}
+func (*WhileStmt) stmt()     {}
+func (*EndWhileStmt) stmt()  {}
+func (*RepeatStmt) stmt()    {}
+func (*UntilStmt) stmt()     {}
+func (*StopStmt) stmt()      {}
+func (*EndStmt) stmt()       {}
+func (*CallStmt) stmt()      {}
+func (*ProcStmt) stmt()      {}
+func (*ImportStmt) stmt()    {}
+func (*EndProcStmt) stmt()   {}
+func (*ReturnStmt) stmt()    {}
+func (*DimStmt) stmt()       {}
+func (*InputStmt) stmt()     {}
+func (*DataStmt) stmt()      {}
+func (*ReadStmt) stmt()      {}
+func (*OpenStmt) stmt()      {}
+func (*CloseStmt) stmt()     {}
+func (*ReadFileStmt) stmt()  {}
+func (*WriteStmt) stmt()     {}
+func (*RestoreStmt) stmt()   {}
+func (*GotoStmt) stmt()      {}
+func (*LabelStmt) stmt()     {}
+
+func (*NumberExpr) expr()  {}
+func (*StringExpr) expr()  {}
+func (*VarExpr) expr()     {}
+func (*UnaryExpr) expr()   {}
+func (*BinaryExpr) expr()  {}
+func (*ApplyExpr) expr()   {}
+func (*SubstrExpr) expr()  {}
+func (*EodExpr) expr()     {}
+func (*BuiltinExpr) expr() {}

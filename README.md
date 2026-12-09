@@ -1,5 +1,7 @@
 # GoComal
 
+Die Bedienung steht in [doc/benutzer.md](doc/benutzer.md). The English handbook is [doc/manual.md](doc/manual.md).
+
 At first GoComal is a Comal implementation in GO Language. 
 It's been made only for educational reasons.
 
@@ -41,3 +43,12 @@ Ein paar Ideen für den Comal Interpreter, völlig unsortiert, was mein Hirn so 
 - Zunächst einmal nur Comal-80 Umfang, evtl. später OpenComal Unterstützung
 
 - Die Struktur ist sehr stark an die Version für den 6502 Assembler angelehnt.
+
+## Release
+
+Neue Versionen erscheinen auf GitHub, sobald ein Tag `v*` gepusht wird. Das erledigt GoReleaser in `.github/workflows/release.yml` mit der Konfiguration `.goreleaser.yaml`. Gebaut wird `gocomal` für Windows, Linux und macOS (amd64). Die Versionsnummer kommt aus dem Tag und steht nach dem Banner (`Version v0.1.0`). Ohne Release-Build steht dort `dev`.
+
+```bash
+git tag v0.1.0
+git push origin v0.1.0
+```

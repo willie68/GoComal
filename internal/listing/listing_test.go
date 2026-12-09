@@ -1,0 +1,39 @@
+package listing
+
+import (
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/willie68/gocomal/internal/program"
+)
+
+func TestFormatIndentsAndKeywords(t *testing.T) {
+	lines, err := program.ParseSource(`
+10 if a then
+20 print a // inner
+30 else
+40 print b
+50 endif
+60 proc p
+70 print 1
+80 endproc p
+90 if a then print a
+100 for i#:=1 to 2 do
+110 print i#
+120 next
+`)
+	assert.NoError(t, err)
+	got := Format(lines)
+	assert.Equal(t, `0010 IF a THEN
+0020   PRINT a // inner
+0030 ELSE
+0040   PRINT b
+0050 ENDIF
+0060 PROC p
+0070   PRINT 1
+0080 ENDPROC p
+0090 IF a THEN PRINT a
+0100 FOR i#:=1 TO 2 DO
+0110   PRINT i#
+0120 NEXT`, got)
+}

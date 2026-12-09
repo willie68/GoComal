@@ -1,0 +1,9 @@
+0010 n#:=0
+0020 WHILE n#<3 DO
+0030   n#:=n#+1
+0040   IF n#=2 THEN
+0050     PRINT "two"
+0060   ELSE
+0070     PRINT n#
+0080   ENDIF
+0090 ENDWHILE

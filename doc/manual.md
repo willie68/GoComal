@@ -1,0 +1,538 @@
+# GoComal
+
+GoComal is a COMAL-80 interpreter for the PC. The language follows the [COMAL kernel in the C64 Wiki](https://www.c64-wiki.de/wiki/Comal). Graphics, sprites, sound, and the full OpenComal set in `doc/opencomal.md` are outside that kernel. The description of the language follows the layout of OpenComal from chapter 5 onward.
+
+The German handbook is [benutzer.md](benutzer.md).
+
+Programs are text files with line numbers. The examples live in `examples/`.
+
+## 1. Starting
+
+Go has to be installed. From the project directory:
+
+```
+scripts\build.cmd
+scripts\start.cmd
+```
+
+`build.cmd` produces `bin\gocomal.exe`. `start.cmd` rebuilds and starts the program.
+
+After the banner the prompt is `READY>` and the cursor is a block. From the second input onward the prompt is `>`. An empty input does nothing. End of input (on Windows Ctrl+Z, then Enter) leaves GoComal the same way `EXIT` does.
+
+Errors are printed as `err: …`.
+
+## 2. The program
+
+A program line is a line number, one statement, and an optional comment. The number is only for editing. There is always one program in memory.
+
+A line that starts with a number from 1 to 9999 is stored. The same number replaces the old line. A line that is only the number deletes it. A line is stored only when the parser accepts it.
+
+```
+> 10 PRINT "Hello"
+> 20 name$:="World"
+> 10
+```
+
+Anything else runs at once: commands and single statements.
+
+```
+> a:=2
+> PRINT a*3+1
+7
+```
+
+One statement per line. `//` starts a comment that runs to the end of the line. Inside a string, `//` stays text. `SAVE` and `LIST` keep comments.
+
+Keywords and names ignore case. `LIST` prints keywords in upper case, indents `IF`, loops, and `PROC`/`FUNC` by two spaces, and leaves names as they were typed. Line numbers are four digits.
+
+`RUN` and `SCAN` check the structure first. An open or crossed structure means nothing runs. Every `IF` needs `ENDIF`, every `CASE` an `ENDCASE`, every `FOR` an `ENDFOR` or `NEXT`, every `WHILE` an `ENDWHILE`, every `REPEAT` an `UNTIL`, every `PROC` an `ENDPROC`, and every `FUNC` an `ENDFUNC`. A procedure or label may occur only once. `SCAN` prints nothing when the structure is sound.
+
+## 3. Variables
+
+The last character of the name sets the type.
+
+| Name | Type | Limits |
+| --- | --- | --- |
+| `a`, `summe` | floating point | `float64` |
+| `n#`, `i#` | integer | −32768 to 32767 |
+| `s$`, `name$` | string | 40 characters, then cut off |
+
+A name starts with a letter. After that, letters and digits are allowed.
+
+`DIM s$ OF 80` sets the maximum length. A longer assignment is cut off. `DIM` without array bounds applies only to strings. A string without `DIM` is limited to 40 characters.
+
+Assigning the wrong type is an error. `a#:=1/2` fails because the result is floating point. `a#:=INT(3.9)` is allowed because `INT` yields an integer. Reading an unknown variable is an error. GoComal does not silently create it as 0.
+
+`RUN` clears the variables from direct mode and then keeps the variables of the run. `NEW` clears the program and keeps the variables.
+
+## 4. Expressions and operators
+
+Numbers are integers, decimals, and exponential form: `2`, `1.5`, `.5`, `1E-2`. A leading minus is an operator.
+
+Strings are in double quotes. A quote inside the text is written twice: `"say ""hello"""`.
+
+`TRUE` is 1, `FALSE` is 0. In a condition every value other than 0 is true. `EOD` is 1 when `READ` has nothing left, otherwise 0.
+
+Operators, from tightest to loosest:
+
+1. `^` and `↑`, right to left: `2^3^2` is 512
+2. `*`, `/`, `DIV`, `MOD`
+3. `+`, `-`, also as a sign. `+` joins strings
+4. `<`, `<=`, `=`, `>=`, `>`, `<>`, and `IN`
+5. `NOT`
+6. `AND`
+7. `OR`
+
+`AND`, `OR`, and `NOT` are logical and yield 0 or 1. `DIV` divides toward 0: `-7 DIV 2` is −3. The second operand of `MOD` must be positive. Division by 0 is an error.
+
+`IN` searches for one string inside another and returns the position starting at 1. If it is missing, the result is 0. `"" IN "abc"` is 0.
+
+## 5. Assignment
+
+```
+a := 2
+name$ = "World"
+```
+
+`:=` is assignment. A single `=` in that place means the same. Inside an expression `=` stays a comparison. `DO`, `THEN`, and `OF` may be left out where they only make the line easier to read.
+
+## 6. Built-in functions
+
+General form: `NAME(expression)`. `RND` may also be written without parentheses. Angles for `SIN`, `COS`, `TAN`, and `ATN` are in radians.
+
+Number in, number out:
+
+| Function | Result |
+| --- | --- |
+| `ABS(x)` | Absolute value. The type stays integer or floating point. |
+| `SGN(x)` | −1, 0, or 1 |
+| `INT(x)` | Integer part toward 0. `INT(-3.7)` is −3. |
+| `SQR(x)` | Square root. A negative number is an error. |
+| `EXP(x)` | e to the power x |
+| `LOG(x)` | Base-10 logarithm. The argument must be positive. |
+| `SIN(x)`, `COS(x)`, `TAN(x)` | Sine, cosine, tangent |
+| `ATN(x)` | Arctangent |
+| `RND` | Floating-point number from 0 up to but not including 1 |
+| `RND(x)` | Integer from 0 to x, both ends included |
+| `RND(x,y)` | Integer from x to y, both ends included |
+| `EOF(n)` | 1 when file n has nothing left to read, otherwise 0 |
+
+String in, number out:
+
+| Function | Result |
+| --- | --- |
+| `LEN(s$)` | Number of characters |
+| `VAL(s$)` | The whole string must be a number. Spaces at the ends are dropped. `VAL(" 12")` is 12, `VAL("1.5")` is 1.5. |
+| `ORD(s$)` | Character code of the first character. An empty string is an error. |
+
+Number in, string out:
+
+| Function | Result |
+| --- | --- |
+| `CHR$(n)` | The character with code n. Allowed codes are 0 to 255. |
+| `STR$(n)` | The same spelling `PRINT` uses for the number. `STR$(1/2)` is `"0.5"`. |
+
+`ERRTEXT$` and `ERRLINE` take no argument and belong to a `TRAP` handler. `ERRTEXT$` is the text of the last caught error, `ERRLINE` its line number. Before the first error they are an empty string and 0.
+
+## 7. Statements
+
+### PRINT
+
+`PRINT` writes the values. A semicolon between two values inserts one space. A comma moves to the start of the next print zone. `ZONE 0` is the default: the comma then inserts nothing. `ZONE n` sets the width. `ZONE 5` makes `PRINT "A","B","C"` appear as `A    B    C`. A negative width is an error. `NEW` resets the zone to 0.
+
+`TAB(n)` places the next output at column n. The first column is 1. Allowed values are 1 to 255. If the column is already behind the current position, the position stays. A comma follows `TAB` so that zone 0 does not insert another space: `PRINT TAB(5),"*"`.
+
+A separator at the end suppresses the line break. `PRINT` without an expression writes a blank line. Floating point appears in short form. `PRINT 1/2` yields `0.5`.
+
+`PRINT USING` fills a picture. `#` is a digit place, `.` is the decimal point and needs at least one `#` on each side. A minus directly in front of the field is the sign and sits against the digits. Leading zeros become spaces. Fractional digits stay. If the integer part does not fit, every place of the field becomes `#`.
+
+```
+PRINT USING "TOTAL $###.##": 25.6
+PRINT USING "##": -3
+PRINT USING "n=# and #": 2;4
+```
+
+That yields `TOTAL $ 25.60`, `-3`, and `n=2 and 4`. `100` in `##` yields `##`.
+
+### IF
+
+`IF` exists on one line and across several lines. `ELSE` and `ELIF` are optional. `ENDIF` closes the block.
+
+Short form, one line. `n#` is 2, and the program prints `two`.
+
+```
+n#:=2
+IF n#=2 THEN PRINT "two"
+```
+
+Long form, with `ELIF` and `ELSE`. `n#` is 3, and the program prints `three`.
+
+```
+n#:=3
+IF n#=2 THEN
+  PRINT "two"
+ELIF n#=3 THEN
+  PRINT "three"
+ELSE
+  PRINT n#
+ENDIF
+```
+
+### FOR
+
+`FOR` counts through both ends. `STEP` sets the step, otherwise it is 1. `DOWNTO` counts downward and flips a given `STEP`: `FOR i#:=10 DOWNTO 0 STEP -1` therefore does not run. `ENDFOR` or `NEXT` closes the loop. The variable name after it is optional. If the start is already past the end, the body is skipped.
+
+The program prints `1`, `2`, and `3`.
+
+```
+FOR i#:=1 TO 3 DO
+  PRINT i#
+ENDFOR
+```
+
+### CASE
+
+`CASE` evaluates the expression once and compares it with the `WHEN` lines. Without a relational operator the test is equality. One operator applies to every expression on the line, and one match is enough. After a match the block runs until the next `WHEN`, `OTHERWISE`, or `ENDCASE`, and then execution continues after `ENDCASE`. `OTHERWISE` catches everything no `WHEN` matched. It may be left out.
+
+For `f` from 1 to 10 the program prints, in order, `one`, `at most 2`, `none of these` three times, `six or seven` twice, `none of these` twice, and `greater than 9`.
+
+```
+FOR f:=1 TO 10 DO
+  PRINT f,": ",
+  CASE f OF
+  WHEN 1
+    PRINT "one"
+  WHEN <=2
+    PRINT "at most 2"
+  WHEN 6,7
+    PRINT "six or seven"
+  WHEN >9
+    PRINT "greater than 9"
+  OTHERWISE
+    PRINT "none of these"
+  ENDCASE
+ENDFOR
+```
+
+### WHILE and REPEAT
+
+`WHILE … DO` / `ENDWHILE` tests before the body. Both loops print `1`, `2`, and `3`.
+
+```
+n#:=0
+WHILE n#<3 DO
+  n#:=n#+1
+  PRINT n#
+ENDWHILE
+```
+
+`REPEAT` / `UNTIL` runs the body at least once.
+
+```
+n#:=0
+REPEAT
+  n#:=n#+1
+  PRINT n#
+UNTIL n#=3
+```
+
+### STOP and END
+
+`STOP` breaks the run, writes `STOP`, and returns to the prompt. An expression after it is printed as well. `END` ends the run quietly. Later lines do not run.
+
+```
+PRINT "a"
+STOP
+PRINT "b"
+```
+
+The program prints `a` and then `STOP`. The line with `b` does not run. `CON` continues at that point. See Commands.
+
+### TRAP
+
+`TRAP` catches a runtime error up to `ENDTRAP`. The protected part follows `TRAP` directly. `HANDLER` is optional and stands before `ENDTRAP`.
+
+With no error the protected part runs through. `HANDLER` is then skipped and execution continues after `ENDTRAP`. If an error occurs and there is no `HANDLER`, the error is swallowed and execution also continues after `ENDTRAP`. With a `HANDLER` the run jumps into the handler. `ERRTEXT$` is the error text, `ERRLINE` the line number.
+
+`RETRY` exists only in the handler. It starts the protected part again from the beginning. An error inside the handler itself propagates outward, where an enclosing `TRAP` can catch it. `STOP`, `END`, `RETURN`, and `GOTO` are not errors and are not caught.
+
+```
+TRAP
+  PRINT 1/0
+HANDLER
+  PRINT ERRTEXT$
+  PRINT ERRLINE
+ENDTRAP
+PRINT "next"
+```
+
+The program prints `Division durch 0`, the line number of the division, and `next`. The error text is the interpreter message.
+
+```
+n:=0
+TRAP
+  n:=n+1
+  IF n=1 THEN PRINT 1/0
+  PRINT n
+HANDLER
+  RETRY
+ENDTRAP
+```
+
+The first pass divides by zero. `RETRY` counts `n` up to 2 and prints `2`.
+
+### PROC and FUNC
+
+`PROC` and `FUNC` may stand in the text after the call. The call is the name, optionally with `EXEC` in front. A parameter without `REF` is a copy and is local. `REF` passes the variable itself, so an assignment changes the caller. An array is passed as `name()`, and as `REF name()` it is the same array.
+
+Without `CLOSED`, every name except the parameters belongs to the nearest closed environment. The main program is closed, so an open procedure there sees and changes its variables. `CLOSED` gives the procedure its own variable space. Names from outside are invisible until `IMPORT` fetches them. `IMPORT` stands inside the closed procedure and applies to variables that already exist there. `IMPORT a()` fetches an array.
+
+The program prints `Hello World` and then `16`. The semicolon supplies the space between the two values.
+
+```
+greet("World")
+PRINT square(4)
+PROC greet(name$)
+  PRINT "Hello";name$
+ENDPROC greet
+FUNC square(n)
+  RETURN n*n
+ENDFUNC square
+```
+
+`RETURN` without an expression leaves a procedure. In a function `RETURN` must have a value, and the function must reach it. The function name sets the type of the return value the same way a variable name does. A procedure with `RETURN` and a value is an error.
+
+`n` is 1 beforehand. `inc` raises it to 2. `add` raises only its copy. Afterward `n` is still 2.
+
+```
+n:=1
+inc(n)
+PRINT n
+add(n)
+PRINT n
+PROC inc(REF n)
+  n:=n+1
+ENDPROC inc
+PROC add(n)
+  n:=n+1
+ENDPROC add
+```
+
+`hidden` prints its own 9. The main program's `x` stays 1. `touch` fetches that `x` and sets it to 5.
+
+```
+x:=1
+hidden
+PRINT x
+touch
+PRINT x
+PROC hidden CLOSED
+  x:=9
+  PRINT x
+ENDPROC hidden
+PROC touch CLOSED
+  IMPORT x
+  x:=x+4
+ENDPROC touch
+```
+
+Nested `PROC` and `FUNC` definitions are allowed only inside a procedure or function, not inside `IF`, `CASE`, `TRAP`, or a loop.
+
+### DIM, arrays, and substrings
+
+`DIM` creates arrays. The lower bound is 1. `low:high` sets both bounds. Several dimensions are separated by commas. An array has at most 100000 elements. New elements are 0 or an empty string. Indexes are integers.
+
+`s$(start:end)` is the substring. Positions start at 1 and both ends are included. Assignment pads the slice to its width and cuts excess with spaces.
+
+The program prints `10`, `11`, `12345`, `234`, and `ab345`. Without `OF 5`, `"123456789"` would stay complete, and the last line would be `ab3456789`.
+
+```
+DIM a(2,2), s$ OF 5
+a(1,1):=10
+a(2,2):=a(1,1)+1
+s$:="123456789"
+PRINT a(1,1)
+PRINT a(2,2)
+PRINT s$
+PRINT s$(2:4)
+s$(1:2):="ab"
+PRINT s$
+```
+
+### INPUT
+
+`INPUT` reads one line from the keyboard. The prompt ends with a colon, then the variables follow. Several values are separated by commas. Strings may be written in quotes.
+
+The input `Ada, 7` fills both variables. The program then prints `Ada` and `7`.
+
+```
+INPUT "Name and age: ": name$, age#
+PRINT name$
+PRINT age#
+```
+
+### DATA, READ, RESTORE
+
+`DATA` collects the values in line-number order. `READ` takes the next value and assigns it. `EOD` is 1 when nothing is left. `RESTORE` puts the read pointer back at the start. `RESTORE label` puts it on the first `DATA` after that label.
+
+```
+WHILE NOT EOD DO
+  READ a$
+  PRINT a$
+ENDWHILE
+RESTORE
+READ a$
+PRINT a$
+DATA "one","two"
+```
+
+The loop prints `one` and `two`. The read pointer is then at the end. `RESTORE` brings it back, and the last `READ` prints `one` once more.
+
+```
+RESTORE later
+READ a$
+PRINT a$
+DATA "before"
+later:
+DATA "after"
+```
+
+Here `before` is skipped. The program prints `after`.
+
+### OPEN, CLOSE, READ FILE, WRITE FILE
+
+`OPEN FILE n,name$,READ` opens an existing file for reading. `OPEN FILE n,name$,WRITE` creates it and writes it from the start. `n` is an integer from 1 to 32767. The same number must not be open twice. `CLOSE FILE n,m` closes the named files. `CLOSE` without anything else closes all of them. `NEW`, `RUN`, and `EXIT` close them as well.
+
+`WRITE FILE n: a,b$` writes the values one after another. An array without an index writes every element. `READ FILE n: a,b$` reads them back in the same order. An array without an index fills every element. The read pointer then stands after the last value read. `EOF(n)` is 1 when nothing follows. Reading past the end is an error. A file opened for reading cannot be written. To read what `WRITE` just wrote, close the file and open it again with `READ`.
+
+Each value stands on its own line. Numbers appear as they do with `PRINT`. Strings are in quotes. A quote inside the string is doubled. A line break is written as `\n`.
+
+The program prints `Ada 7`.
+
+```
+OPEN FILE 1,"names.dat",WRITE
+name$:="Ada"
+age#:=7
+WRITE FILE 1: name$, age#
+CLOSE FILE 1
+OPEN FILE 1,"names.dat",READ
+WHILE NOT EOF(1) DO
+  READ FILE 1: name$, age#
+  PRINT name$, " ", age#
+ENDWHILE
+CLOSE
+```
+
+The file `names.dat` appears in the working directory. `APPEND`, `RANDOM`, `PRINT FILE`, and `INPUT FILE` are not available.
+
+### GOTO
+
+`name:` is a label. `GOTO name` jumps there. The jump stays in the main program or in the same procedure. `GOTO` in direct mode is an error.
+
+The program prints only `yes`.
+
+```
+GOTO there
+PRINT "no"
+there:
+PRINT "yes"
+```
+
+## 8. Commands
+
+| Command | Effect |
+| --- | --- |
+| `RUN` | Checks the structure and runs the program from the smallest line number. |
+| `LIST` | Shows the program, or a line range, indented and with keywords in upper case. |
+| `AUTO` | Supplies line numbers while lines are typed. |
+| `NEW` | Clears the program. |
+| `LOAD` | Replaces the program with a text file. The run starts only with `RUN`. |
+| `SAVE` | Writes the program the way `LIST` shows it. |
+| `DEL` | Deletes a line range. |
+| `RENUM` | Renumbers the lines. |
+| `SCAN` | Checks the structure without running the program. |
+| `CON` | Continues after `STOP` or an error that was not caught. |
+| `EXIT` | Leaves GoComal. |
+
+`LOAD` and `SAVE` take the file name in quotes or as a path. A device number as on the C64 is ignored.
+
+```
+> LOAD "examples/hello.cml"
+> LOAD examples/hello.cml
+> LOAD "examples/hello.cml", 8
+> SAVE examples/hello.cml
+```
+
+The path is relative to the working directory. If reading fails, or a line has a syntax error, the program already in memory stays.
+
+`LIST` without a range shows the whole program. The range has the same form as for `DEL`. If the range contains no lines, the output stays empty. The indentation is that of the whole program, even when `FOR` or `PROC` stands before the range.
+
+```
+> LIST 20
+> LIST -30
+> LIST 40-
+> LIST 10-50
+```
+
+`AUTO` switches to entering program lines. The next line number is the prompt. `AUTO` starts at 10 and steps by 10. `AUTO 100` sets the start, `AUTO 100,5` sets start and step, `AUTO ,20` sets only the step. An input without its own number receives the offered number. An input with its own number changes another line and leaves the sequence where it is, unless that number is exactly the one on offer. An empty input ends `AUTO`. A faulty line keeps its number so it can be typed again. When the next number would no longer fit in 1 to 9999, `AUTO` ends after the last valid line. Commands such as `LIST` or `RUN` are program lines in this mode. Leave with an empty input first.
+
+```
+> AUTO 100,10
+100 PRINT "a"
+110 PRINT "b"
+120
+>
+```
+
+`DEL` without a range is an error.
+
+```
+> DEL 20
+> DEL -30
+> DEL 40-
+> DEL 10-50
+```
+
+`DEL n` deletes one line, `DEL -n` deletes lines 1 through n, `DEL n-` deletes lines n through 9999, and `DEL n-m` deletes the range including both ends.
+
+`RENUM` without arguments starts at 10 and steps by 10. `RENUM 100` sets the start, `RENUM 100,5` sets start and step, `RENUM ,20` sets only the step. Start and step are at least 1. If a new number would no longer fit in 1 to 9999, the old numbering stays. Labels are names. `RENUM` does not rewrite them.
+
+`CON` is a direct-mode command only. After `STOP` execution continues at the next line. After an error that was not caught, it runs the faulty line again. Assignments in direct mode are kept and change the interrupted program. `RUN` always starts from the beginning. A change to the program text (`LOAD`, `NEW`, a new or deleted line, `DEL`, `RENUM`) drops the continuation. `CON` then reports that no program is interrupted.
+
+If `STOP` stands inside a procedure, `CON` continues inside that procedure. When it ends, execution continues at the line after the call. The same holds when `STOP` stands inside a function that was called in the middle of an expression: after the function ends, execution continues at the line after the call. The expression is not resumed in the middle.
+
+An uncaught error inside a procedure or function ends that call. `CON` then runs the calling line again.
+
+## 9. Examples
+
+```
+> LOAD examples/hello.cml
+> RUN
+Hello, World
+1
+2
+3
+```
+
+| File | Contents |
+| --- | --- |
+| `examples/hello.cml` | Assignment, `PRINT`, `FOR` |
+| `examples/loop.cml` | `WHILE` and `IF`/`ELSE` |
+| `examples/proc.cml` | Procedure and function |
+| `examples/closed.cml` | `REF`, `CLOSED`, `IMPORT` |
+| `examples/dim.cml` | Array and substring |
+| `examples/data.cml` | `DATA`, `READ`, `RESTORE`, `EOD` |
+| `examples/jump.cml` | Label and `GOTO` |
+| `examples/functions.cml` | Built-in functions |
+| `examples/case.cml` | `CASE` / `WHEN` / `OTHERWISE` |
+| `examples/output.cml` | `ZONE`, `TAB`, `PRINT USING` |
+| `examples/trap.cml` | `TRAP`, `RETRY`, `CON` after `STOP` |
+| `examples/file.cml` | `OPEN`, `WRITE FILE`, `READ FILE`, `EOF` |
+
+## 10. Not implemented yet
+
+The tokenizer already recognizes these words. As a statement GoComal reports that they are not supported yet:
+
+`PEEK`, `POKE`, `SYS`. `APPEND`, `RANDOM`, `PRINT FILE`, and `INPUT FILE` are not available.
+
+Also later: several statements on one line, binary load and save. `LIST` into a file and `LIST` of a single procedure are not available. There is no `TRAP ESC` and no `CON` after a key interrupt.

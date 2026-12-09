@@ -1,0 +1,6 @@
+0010 // Hello
+0020 name$:="World"
+0030 PRINT "Hello,";name$
+0040 FOR i#:=1 TO 3 DO
+0050   PRINT i#
+0060 ENDFOR

@@ -1,0 +1,163 @@
+package parser
+
+import (
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"github.com/willie68/gocomal/internal/tokenizer"
+)
+
+func parse(t *testing.T, src string) Stmt {
+	t.Helper()
+	toks, err := tokenizer.Tokenize(src)
+	require.NoError(t, err)
+	st, err := Parse(toks)
+	require.NoError(t, err)
+	return st
+}
+
+func TestParseStatements(t *testing.T) {
+	st := parse(t, "a:=1")
+	as, ok := st.(*AssignStmt)
+	require.True(t, ok)
+	assert.Equal(t, "A", as.Target.Name)
+
+	st = parse(t, "name$=\"World\"")
+	as, ok = st.(*AssignStmt)
+	require.True(t, ok)
+	assert.Equal(t, "NAME$", as.Target.Name)
+
+	st = parse(t, "greet(\"World\")")
+	_, ok = st.(*CallStmt)
+	require.True(t, ok)
+
+	st = parse(t, "PROC greet(name$)")
+	ps, ok := st.(*ProcStmt)
+	require.True(t, ok)
+	assert.Equal(t, []Param{{Name: "NAME$"}}, ps.Params)
+	assert.False(t, ps.IsFunc)
+
+	st = parse(t, "FUNC square(n)")
+	ps, ok = st.(*ProcStmt)
+	require.True(t, ok)
+	assert.True(t, ps.IsFunc)
+
+	st = parse(t, "DIM a(3), s$ OF 5")
+	_, ok = st.(*DimStmt)
+	require.True(t, ok)
+
+	st = parse(t, "s$(2:4):=\"ab\"")
+	as, ok = st.(*AssignStmt)
+	require.True(t, ok)
+	require.NotNil(t, as.Target.Sub)
+
+	st = parse(t, "INPUT \"Name: \": n$")
+	_, ok = st.(*InputStmt)
+	require.True(t, ok)
+
+	st = parse(t, "GOTO dort")
+	_, ok = st.(*GotoStmt)
+	require.True(t, ok)
+	st = parse(t, "dort:")
+	_, ok = st.(*LabelStmt)
+	require.True(t, ok)
+
+	st = parse(t, "IF a THEN PRINT a")
+	ifs, ok := st.(*IfStmt)
+	require.True(t, ok)
+	assert.NotNil(t, ifs.Body)
+
+	st = parse(t, "IF a THEN")
+	ifs, ok = st.(*IfStmt)
+	require.True(t, ok)
+	assert.Nil(t, ifs.Body)
+
+	st = parse(t, "FOR i#:=1 TO 3 STEP 2 DO")
+	fs, ok := st.(*ForStmt)
+	require.True(t, ok)
+	assert.True(t, fs.HasStep)
+	assert.False(t, fs.DownTo)
+	assert.Nil(t, fs.Body)
+
+	st = parse(t, "FOR i#:=3 DOWNTO 1 DO PRINT i#")
+	fs, ok = st.(*ForStmt)
+	require.True(t, ok)
+	assert.True(t, fs.DownTo)
+	assert.NotNil(t, fs.Body)
+
+	st = parse(t, `PRINT "a";1,`)
+	pr, ok := st.(*PrintStmt)
+	require.True(t, ok)
+	assert.True(t, pr.Trail)
+	assert.Len(t, pr.Exprs, 2)
+
+	toks, err := tokenizer.Tokenize("10 // Kommentar")
+	require.NoError(t, err)
+	st, err = Parse(toks[1:])
+	require.NoError(t, err)
+	assert.Nil(t, st)
+}
+
+func TestParseRefClosedImport(t *testing.T) {
+	st := parse(t, "PROC p(REF n#, a()) CLOSED")
+	ps, ok := st.(*ProcStmt)
+	require.True(t, ok)
+	assert.True(t, ps.Closed)
+	assert.Equal(t, []Param{{Name: "N#", Ref: true}, {Name: "A", Array: true}}, ps.Params)
+
+	st = parse(t, "IMPORT x, a()")
+	im, ok := st.(*ImportStmt)
+	require.True(t, ok)
+	assert.Equal(t, "X", im.Items[0].Name)
+	assert.True(t, im.Items[1].Array)
+}
+
+func TestParseCase(t *testing.T) {
+	st := parse(t, "CASE f OF")
+	cs, ok := st.(*CaseStmt)
+	require.True(t, ok)
+	_, ok = cs.Expr.(*VarExpr)
+	require.True(t, ok)
+
+	st = parse(t, "WHEN <=2,5")
+	w, ok := st.(*WhenStmt)
+	require.True(t, ok)
+	assert.Equal(t, tokenizer.Le, w.Op)
+	assert.Len(t, w.Exprs, 2)
+
+	st = parse(t, "WHEN 6,7")
+	w, ok = st.(*WhenStmt)
+	require.True(t, ok)
+	assert.Equal(t, tokenizer.Eq, w.Op)
+}
+
+func TestParseBuiltin(t *testing.T) {
+	st := parse(t, "PRINT ABS(-3), RND, RND(1,6)")
+	pr, ok := st.(*PrintStmt)
+	require.True(t, ok)
+	require.Len(t, pr.Exprs, 3)
+	abs, ok := pr.Exprs[0].(*BuiltinExpr)
+	require.True(t, ok)
+	assert.Equal(t, tokenizer.Abs, abs.Op)
+	rnd, ok := pr.Exprs[1].(*BuiltinExpr)
+	require.True(t, ok)
+	assert.Empty(t, rnd.Args)
+	two, ok := pr.Exprs[2].(*BuiltinExpr)
+	require.True(t, ok)
+	assert.Len(t, two.Args, 2)
+}
+
+func TestParseErrors(t *testing.T) {
+	toks, err := tokenizer.Tokenize("PEEK 1")
+	require.NoError(t, err)
+	_, err = Parse(toks)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "noch nicht unterstützt")
+
+	toks, err = tokenizer.Tokenize("PRINT 1 2")
+	require.NoError(t, err)
+	_, err = Parse(toks)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "unerwartet")
+}

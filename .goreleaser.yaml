@@ -1,0 +1,43 @@
+version: 2
+
+project_name: gocomal
+
+before:
+  hooks:
+    - go mod tidy
+
+builds:
+  - id: gocomal
+    main: ./cmd
+    binary: gocomal
+    env:
+      - CGO_ENABLED=0
+    ldflags:
+      - -X main.Version={{.Version}}
+    goos:
+      - windows
+      - linux
+      - darwin
+    goarch:
+      - amd64
+
+archives:
+  - id: default
+    ids:
+      - gocomal
+    name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    format_overrides:
+      - goos: windows
+        formats: [zip]
+
+checksum:
+  name_template: checksums.txt
+
+changelog:
+  sort: asc
+  use: git
+
+release:
+  github:
+    owner: willie68
+    name: GoComal

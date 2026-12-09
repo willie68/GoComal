@@ -1,0 +1,11 @@
+10 OPEN FILE 1,"names.dat",WRITE
+20 name$:="Ada"
+30 age#:=7
+40 WRITE FILE 1: name$, age#
+50 CLOSE FILE 1
+60 OPEN FILE 1,"names.dat",READ
+70 WHILE NOT EOF(1) DO
+80   READ FILE 1: name$, age#
+90   PRINT name$, " ", age#
+100 ENDWHILE
+110 CLOSE

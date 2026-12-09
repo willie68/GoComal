@@ -1,0 +1,18 @@
+0010 n:=1
+0020 inc(n)
+0030 PRINT n
+0040 hidden
+0050 PRINT n
+0060 touch
+0070 PRINT n
+0080 PROC inc(REF n)
+0090   n:=n+1
+0100 ENDPROC inc
+0110 PROC hidden CLOSED
+0120   n:=9
+0130   PRINT n
+0140 ENDPROC hidden
+0150 PROC touch CLOSED
+0160   IMPORT n
+0170   n:=n+4
+0180 ENDPROC touch

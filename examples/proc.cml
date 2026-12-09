@@ -1,0 +1,8 @@
+0010 greet("World")
+0020 PRINT square(4)
+0030 PROC greet(name$)
+0040   PRINT "Hello";name$
+0050 ENDPROC greet
+0060 FUNC square(n)
+0070   RETURN n*n
+0080 ENDFUNC square

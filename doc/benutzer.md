@@ -1,0 +1,538 @@
+# GoComal
+
+Die englische Fassung steht in [manual.md](manual.md).
+
+GoComal ist ein COMAL-80-Interpreter für den PC. Der Sprachumfang folgt dem [COMAL-Kern im C64-Wiki](https://www.c64-wiki.de/wiki/Comal). Grafik, Sprites, Sound und der volle OpenComal-Umfang aus `doc/opencomal.md` gehören nicht dazu. Die Beschreibung der Sprachkonzepte folgt dem Aufbau von OpenComal ab Kapitel 5.
+
+Programme sind Textdateien mit Zeilennummern. Die Beispiele liegen unter `examples/`.
+
+## 1. Start
+
+Go muss installiert sein. Im Projektverzeichnis:
+
+```
+scripts\build.cmd
+scripts\start.cmd
+```
+
+`build.cmd` erzeugt `bin\gocomal.exe`. `start.cmd` baut neu und startet das Programm.
+
+Nach dem Banner steht `READY>` und der Cursor ist ein Block. Ab der zweiten Eingabe lautet die Eingabeaufforderung nur noch `>`. Eine leere Eingabe tut nichts. Das Programmende der Eingabe (unter Windows Strg+Z, dann Enter) beendet GoComal genauso wie `EXIT`.
+
+Fehler erscheinen als `err: …`.
+
+## 2. Programm
+
+Eine Programmzeile besteht aus einer Zeilennummer, einer Anweisung und einem optionalen Kommentar. Die Nummer dient nur der Bearbeitung. Es liegt immer ein Programm im Speicher.
+
+Eine Zeile, die mit einer Zahl von 1 bis 9999 beginnt, wird gespeichert. Dieselbe Nummer ersetzt die alte Zeile. Eine Zeile, die nur aus der Nummer besteht, löscht sie. Gespeichert wird nur, was der Parser annimmt.
+
+```
+> 10 PRINT "Hello"
+> 20 name$:="World"
+> 10
+```
+
+Alles andere wird sofort ausgeführt: Kommandos und einzelne Anweisungen.
+
+```
+> a:=2
+> PRINT a*3+1
+7
+```
+
+Pro Zeile steht eine Anweisung. `//` leitet einen Kommentar bis zum Zeilenende ein. Innerhalb einer Zeichenkette bleibt `//` Text. `SAVE` und `LIST` behalten Kommentare.
+
+Schlüsselwörter und Namen unterscheiden keine Groß- und Kleinschreibung. `LIST` schreibt Schlüsselwörter groß, rückt `IF`, Schleifen und `PROC`/`FUNC` um zwei Leerzeichen ein und lässt die Schreibweise der Namen so, wie sie eingegeben wurden. Die Zeilennummern erscheinen vierstellig.
+
+Vor `RUN` und bei `SCAN` wird die Struktur geprüft. Offen oder kreuzweise verschachtelt heißt: es wird nichts ausgeführt. Jedes `IF` braucht `ENDIF`, jedes `CASE` ein `ENDCASE`, jedes `FOR` ein `ENDFOR` oder `NEXT`, jedes `WHILE` ein `ENDWHILE`, jedes `REPEAT` ein `UNTIL`, jedes `PROC` ein `ENDPROC` und jedes `FUNC` ein `ENDFUNC`. Dieselbe Prozedur oder Marke darf nur einmal vorkommen. `SCAN` meldet bei Erfolg nichts.
+
+## 3. Variablen
+
+Der letzte Buchstabe des Namens legt die Art fest.
+
+| Name | Art | Grenzen |
+| --- | --- | --- |
+| `a`, `summe` | Gleitkomma | `float64` |
+| `n#`, `i#` | Ganzzahl | −32768 bis 32767 |
+| `s$`, `name$` | Zeichenkette | 40 Zeichen, danach abgeschnitten |
+
+Namen beginnen mit einem Buchstaben. Danach sind Buchstaben und Ziffern erlaubt.
+
+`DIM s$ OF 80` setzt die Höchstlänge. Eine längere Zuweisung wird abgeschnitten. `DIM` ohne Feldgrenzen gilt nur für Zeichenketten. Eine Zeichenkette ohne `DIM` ist auf 40 Zeichen begrenzt.
+
+Eine Zuweisung an die falsche Art ist ein Fehler. `a#:=1/2` scheitert, weil das Ergebnis Gleitkomma ist. `a#:=INT(3.9)` ist erlaubt, weil `INT` eine Ganzzahl liefert. Eine unbekannte Variable zu lesen ist ein Fehler. GoComal legt sie nicht stillschweigend mit 0 an.
+
+`RUN` löscht die Variablen des Direktmodus und lässt danach die Variablen des Laufs stehen. `NEW` löscht das Programm und lässt die Variablen stehen.
+
+## 4. Ausdrücke und Operatoren
+
+Zahlen sind Ganzzahlen, Dezimalzahlen und Exponentialschreibweise: `2`, `1.5`, `.5`, `1E-2`. Ein Minus davor ist ein Operator.
+
+Zeichenketten stehen in doppelten Anführungszeichen. Ein Anführungszeichen im Text schreibt man doppelt: `"say ""hello"""`.
+
+`TRUE` ist 1, `FALSE` ist 0. In einer Bedingung gilt jeder Wert ungleich 0 als wahr. `EOD` ist 1, wenn `READ` nichts mehr lesen kann, sonst 0.
+
+Operatoren, von eng nach lose:
+
+1. `^` und `↑`, rechts nach links: `2^3^2` ist 512
+2. `*`, `/`, `DIV`, `MOD`
+3. `+`, `-`, auch als Vorzeichen. `+` hängt Zeichenketten aneinander
+4. `<`, `<=`, `=`, `>=`, `>`, `<>` und `IN`
+5. `NOT`
+6. `AND`
+7. `OR`
+
+`AND`, `OR` und `NOT` sind logisch und liefern 0 oder 1. `DIV` teilt ganzzahlig Richtung 0: `-7 DIV 2` ist −3. Der zweite Operand von `MOD` muss positiv sein. Division durch 0 ist ein Fehler.
+
+`IN` sucht eine Zeichenkette in einer anderen und liefert die Position ab 1. Fehlt sie, ist das Ergebnis 0. `"" IN "abc"` ist 0.
+
+## 5. Zuweisung
+
+```
+a := 2
+name$ = "World"
+```
+
+`:=` ist die Zuweisung. Ein einzelnes `=` an dieser Stelle bedeutet dasselbe. In einem Ausdruck bleibt `=` der Vergleich. `DO`, `THEN` und `OF` dürfen an den Stellen fehlen, an denen sie nur die Zeile lesbarer machen.
+
+## 6. Eingebaute Funktionen
+
+Allgemeine Form: `NAME(ausdruck)`. `RND` darf auch ohne Klammern stehen. Winkel für `SIN`, `COS`, `TAN` und `ATN` sind im Bogenmaß.
+
+Zahl rein, Zahl raus:
+
+| Funktion | Ergebnis |
+| --- | --- |
+| `ABS(x)` | Betrag. Die Art bleibt Ganzzahl oder Gleitkomma. |
+| `SGN(x)` | −1, 0 oder 1 |
+| `INT(x)` | Ganzzahlanteil Richtung 0. `INT(-3.7)` ist −3. |
+| `SQR(x)` | Quadratwurzel. Eine negative Zahl ist ein Fehler. |
+| `EXP(x)` | e hoch x |
+| `LOG(x)` | Zehnerlogarithmus. Das Argument muss positiv sein. |
+| `SIN(x)`, `COS(x)`, `TAN(x)` | Sinus, Kosinus, Tangens |
+| `ATN(x)` | Arkustangens |
+| `RND` | Gleitkommazahl von 0 bis unter 1 |
+| `RND(x)` | Ganzzahl von 0 bis x, beide Enden einschließlich |
+| `RND(x,y)` | Ganzzahl von x bis y, beide Enden einschließlich |
+| `EOF(n)` | 1, wenn bei Datei n nichts mehr zu lesen ist, sonst 0 |
+
+Zeichenkette rein, Zahl raus:
+
+| Funktion | Ergebnis |
+| --- | --- |
+| `LEN(s$)` | Anzahl der Zeichen |
+| `VAL(s$)` | Die ganze Zeichenkette muss eine Zahl sein. Leerzeichen am Rand fallen weg. `VAL(" 12")` ist 12, `VAL("1.5")` ist 1.5. |
+| `ORD(s$)` | Zeichencode des ersten Zeichens. Eine leere Zeichenkette ist ein Fehler. |
+
+Zahl rein, Zeichenkette raus:
+
+| Funktion | Ergebnis |
+| --- | --- |
+| `CHR$(n)` | Das Zeichen mit dem Code n. Erlaubt sind 0 bis 255. |
+| `STR$(n)` | Dieselbe Schreibweise, die `PRINT` für die Zahl benutzt. `STR$(1/2)` ist `"0.5"`. |
+
+`ERRTEXT$` und `ERRLINE` haben kein Argument und gehören zum `TRAP`-Handler. `ERRTEXT$` ist der Text des letzten gefangenen Fehlers, `ERRLINE` seine Zeilennummer. Vor dem ersten Fehler sind das eine leere Zeichenkette und 0.
+
+## 7. Anweisungen
+
+### PRINT
+
+`PRINT` schreibt die Werte. Ein Semikolon zwischen zwei Werten setzt ein Leerzeichen. Ein Komma springt an den Anfang der nächsten Druckzone. `ZONE 0` ist die Voreinstellung: das Komma setzt dann nichts dazwischen. `ZONE n` setzt die Breite, `ZONE 5` lässt `PRINT "A","B","C"` als `A    B    C` erscheinen. Eine negative Breite ist ein Fehler. `NEW` setzt die Zone auf 0 zurück.
+
+`TAB(n)` setzt die nächste Ausgabe auf Spalte n. Die erste Spalte ist 1, erlaubt sind 1 bis 255. Liegt die Spalte schon hinter der aktuellen Position, bleibt die Position. Hinter `TAB` steht ein Komma, damit die Zone 0 kein weiteres Leerzeichen einfügt: `PRINT TAB(5),"*"`.
+
+Ein Trenner am Ende unterdrückt den Zeilenumbruch. `PRINT` ohne Ausdruck schreibt eine Leerzeile. Gleitkomma erscheint in kurzer Form, `PRINT 1/2` ergibt `0.5`.
+
+`PRINT USING` füllt eine Vorlage. `#` ist eine Ziffernstelle, `.` der Dezimalpunkt und braucht auf beiden Seiten mindestens ein `#`. Ein Minus direkt vor dem Feld ist das Vorzeichen und rückt an die Ziffern heran. Führende Nullen werden Leerzeichen, Nachkommastellen bleiben stehen. Passt der ganzzahlige Teil nicht ins Feld, steht dort für jede Stelle des Feldes ein `#`.
+
+```
+PRINT USING "TOTAL $###.##": 25.6
+PRINT USING "##": -3
+PRINT USING "n=# and #": 2;4
+```
+
+Das ergibt `TOTAL $ 25.60`, `-3` und `n=2 and 4`. `100` in `##` ergibt `##`.
+
+### IF
+
+`IF` gibt es einzeilig und über mehrere Zeilen. `ELSE` und `ELIF` sind optional, `ENDIF` schließt den Block.
+
+Kurz, eine Zeile. `n#` ist 2, gedruckt wird `two`.
+
+```
+n#:=2
+IF n#=2 THEN PRINT "two"
+```
+
+Lang, mit `ELIF` und `ELSE`. `n#` ist 3, gedruckt wird `three`.
+
+```
+n#:=3
+IF n#=2 THEN
+  PRINT "two"
+ELIF n#=3 THEN
+  PRINT "three"
+ELSE
+  PRINT n#
+ENDIF
+```
+
+### FOR
+
+`FOR` zählt einschließlich der Grenzen. `STEP` setzt die Schrittweite, sonst ist sie 1. `DOWNTO` zählt abwärts und dreht ein angegebenes `STEP` um: `FOR i#:=10 DOWNTO 0 STEP -1` läuft deshalb nicht. `ENDFOR` oder `NEXT` schließen die Schleife. Der Variablenname dahinter ist optional. Liegt der Start schon hinter dem Ende, wird der Rumpf übersprungen.
+
+Gedruckt werden `1`, `2` und `3`.
+
+```
+FOR i#:=1 TO 3 DO
+  PRINT i#
+ENDFOR
+```
+
+### CASE
+
+`CASE` wertet den Ausdruck einmal aus und vergleicht ihn mit den `WHEN`-Zeilen. Ohne Vergleichsoperator gilt Gleichheit. Ein Operator gilt für alle Ausdrücke der Zeile, ein Treffer genügt. Nach einem Treffer läuft der Block bis zum nächsten `WHEN`, `OTHERWISE` oder `ENDCASE`, und danach geht es hinter `ENDCASE` weiter. `OTHERWISE` fängt alles ab, was kein `WHEN` getroffen hat. Es darf fehlen.
+
+Für `f` von 1 bis 10 druckt das Programm der Reihe nach `one`, `at most 2`, dreimal `none of these`, zweimal `six or seven`, zweimal `none of these` und `greater than 9`.
+
+```
+FOR f:=1 TO 10 DO
+  PRINT f,": ",
+  CASE f OF
+  WHEN 1
+    PRINT "one"
+  WHEN <=2
+    PRINT "at most 2"
+  WHEN 6,7
+    PRINT "six or seven"
+  WHEN >9
+    PRINT "greater than 9"
+  OTHERWISE
+    PRINT "none of these"
+  ENDCASE
+ENDFOR
+```
+
+### WHILE und REPEAT
+
+`WHILE … DO` / `ENDWHILE` prüft vor dem Rumpf. Beide Schleifen drucken `1`, `2` und `3`.
+
+```
+n#:=0
+WHILE n#<3 DO
+  n#:=n#+1
+  PRINT n#
+ENDWHILE
+```
+
+`REPEAT` / `UNTIL` führt den Rumpf mindestens einmal aus.
+
+```
+n#:=0
+REPEAT
+  n#:=n#+1
+  PRINT n#
+UNTIL n#=3
+```
+
+### STOP und END
+
+`STOP` bricht den Lauf ab, schreibt `STOP` und kehrt zur Eingabe zurück. Ein Ausdruck dahinter wird mit ausgegeben. `END` beendet den Lauf still, folgende Zeilen laufen nicht mehr.
+
+```
+PRINT "a"
+STOP
+PRINT "b"
+```
+
+Gedruckt wird `a` und danach `STOP`. Die Zeile mit `b` läuft nicht. `CON` setzt genau dort fort, siehe Kommandos.
+
+### TRAP
+
+`TRAP` fängt einen Laufzeitfehler bis `ENDTRAP`. Der geschützte Teil steht direkt hinter `TRAP`. `HANDLER` ist optional und steht vor `ENDTRAP`.
+
+Ohne Fehler läuft der geschützte Teil durch. `HANDLER` wird dann übersprungen, es geht hinter `ENDTRAP` weiter. Tritt ein Fehler auf und es gibt keinen `HANDLER`, wird der Fehler geschluckt und es geht ebenfalls hinter `ENDTRAP` weiter. Mit `HANDLER` springt der Lauf in den Handler. `ERRTEXT$` ist der Fehlertext, `ERRLINE` die Zeilennummer.
+
+`RETRY` gibt es nur im Handler. Es setzt den geschützten Teil noch einmal an den Anfang. Ein Fehler im Handler selbst läuft nach außen, ein umgebendes `TRAP` kann ihn fangen. `STOP`, `END`, `RETURN` und `GOTO` sind keine Fehler und werden nicht gefangen.
+
+```
+TRAP
+  PRINT 1/0
+HANDLER
+  PRINT ERRTEXT$
+  PRINT ERRLINE
+ENDTRAP
+PRINT "next"
+```
+
+Gedruckt werden `Division durch 0`, die Zeilennummer der Division und `next`. Der Fehlertext kommt vom Interpreter und bleibt deutsch.
+
+```
+n:=0
+TRAP
+  n:=n+1
+  IF n=1 THEN PRINT 1/0
+  PRINT n
+HANDLER
+  RETRY
+ENDTRAP
+```
+
+Der erste Durchlauf teilt durch null. `RETRY` zählt `n` auf 2 und druckt `2`.
+
+### PROC und FUNC
+
+`PROC` und `FUNC` dürfen im Text hinter dem Aufruf stehen. Der Aufruf ist der Name, optional mit `EXEC` davor. Ein Parameter ohne `REF` ist eine Kopie und lokal. `REF` übergibt die Variable selbst, eine Zuweisung ändert also den Aufrufer. Ein Feld wird als `name()` übergeben, mit `REF name()` als dasselbe Feld.
+
+Ohne `CLOSED` gehören alle Namen außer den Parametern zur nächsten geschlossenen Umgebung. Das Hauptprogramm ist geschlossen, eine offene Prozedur darin sieht und ändert seine Variablen. `CLOSED` gibt der Prozedur einen eigenen Variablenraum. Namen von außen sind unsichtbar, bis `IMPORT` sie holt. `IMPORT` steht in der geschlossenen Prozedur und gilt für Variablen, die dort schon existieren. `IMPORT a()` holt ein Feld.
+
+Gedruckt wird `Hello World` und danach `16`. Das Semikolon setzt das Leerzeichen zwischen den beiden Werten.
+
+```
+greet("World")
+PRINT square(4)
+PROC greet(name$)
+  PRINT "Hello";name$
+ENDPROC greet
+FUNC square(n)
+  RETURN n*n
+ENDFUNC square
+```
+
+`RETURN` ohne Ausdruck verlässt eine Prozedur. In einer Funktion muss `RETURN` einen Wert haben, und die Funktion muss ihn erreichen. Der Name der Funktion bestimmt die Art des Rückgabewerts wie bei einer Variablen. Eine Prozedur mit `RETURN` und Wert ist ein Fehler.
+
+`n` ist vorher 1. `inc` erhöht es auf 2, `add` erhöht nur seine Kopie. Danach ist `n` immer noch 2.
+
+```
+n:=1
+inc(n)
+PRINT n
+add(n)
+PRINT n
+PROC inc(REF n)
+  n:=n+1
+ENDPROC inc
+PROC add(n)
+  n:=n+1
+ENDPROC add
+```
+
+`hidden` druckt seine eigene 9. Das `x` des Hauptprogramms bleibt 1. `touch` holt dieses `x` und setzt es auf 5.
+
+```
+x:=1
+hidden
+PRINT x
+touch
+PRINT x
+PROC hidden CLOSED
+  x:=9
+  PRINT x
+ENDPROC hidden
+PROC touch CLOSED
+  IMPORT x
+  x:=x+4
+ENDPROC touch
+```
+
+Geschachtelte `PROC`- und `FUNC`-Definitionen sind nur innerhalb einer Prozedur oder Funktion erlaubt, nicht in `IF`, `CASE`, `TRAP` oder in einer Schleife.
+
+### DIM, Felder und Teilzeichenketten
+
+`DIM` legt Felder an. Die Untergrenze ist 1, `low:high` setzt beide Grenzen. Mehrere Dimensionen stehen durch Kommas. Ein Feld hat höchstens 100000 Elemente. Neue Elemente sind 0 oder eine leere Zeichenkette. Indizes sind Ganzzahlen.
+
+`s$(start:ende)` ist die Teilzeichenkette, Positionen ab 1, beide Enden einschließlich. Die Zuweisung füllt den Ausschnitt auf seine Breite auf und schneidet Überlänge mit Leerzeichen ab.
+
+Gedruckt werden `10`, `11`, `12345`, `234` und `ab345`. Ohne `OF 5` bliebe `"123456789"` vollständig, und die letzte Zeile wäre `ab3456789`.
+
+```
+DIM a(2,2), s$ OF 5
+a(1,1):=10
+a(2,2):=a(1,1)+1
+s$:="123456789"
+PRINT a(1,1)
+PRINT a(2,2)
+PRINT s$
+PRINT s$(2:4)
+s$(1:2):="ab"
+PRINT s$
+```
+
+### INPUT
+
+`INPUT` liest eine Zeile von der Tastatur. Die Eingabeaufforderung endet mit einem Doppelpunkt, danach kommen die Variablen. Mehrere Werte stehen durch Kommas. Zeichenketten dürfen in Anführungszeichen stehen.
+
+Die Eingabe `Ada, 7` füllt die beiden Variablen. Danach druckt das Programm `Ada` und `7`.
+
+```
+INPUT "Name and age: ": name$, age#
+PRINT name$
+PRINT age#
+```
+
+### DATA, READ, RESTORE
+
+`DATA` sammelt die Werte in der Reihenfolge der Zeilennummern. `READ` nimmt den nächsten Wert und weist ihn zu. `EOD` ist 1, wenn nichts mehr übrig ist. `RESTORE` setzt den Lesezeiger wieder an den Anfang, `RESTORE marke` auf das erste `DATA` hinter dieser Marke.
+
+```
+WHILE NOT EOD DO
+  READ a$
+  PRINT a$
+ENDWHILE
+RESTORE
+READ a$
+PRINT a$
+DATA "one","two"
+```
+
+Die Schleife druckt `one` und `two`. Danach steht der Lesezeiger am Ende, `RESTORE` holt ihn zurück, und das letzte `READ` druckt noch einmal `one`.
+
+```
+RESTORE later
+READ a$
+PRINT a$
+DATA "before"
+later:
+DATA "after"
+```
+
+Hier wird `before` übersprungen. Gedruckt wird `after`.
+
+### OPEN, CLOSE, READ FILE, WRITE FILE
+
+`OPEN FILE n,name$,READ` öffnet eine vorhandene Datei zum Lesen. `OPEN FILE n,name$,WRITE` legt sie neu an und schreibt sie von vorn. `n` ist eine Ganzzahl von 1 bis 32767. Dieselbe Nummer darf nicht zweimal offen sein. `CLOSE FILE n,m` schließt die genannten Dateien, `CLOSE` ohne Zusatz alle. `NEW`, `RUN` und `EXIT` schließen sie ebenfalls.
+
+`WRITE FILE n: a,b$` schreibt die Werte nacheinander. Ein Feld ohne Index schreibt alle Elemente. `READ FILE n: a,b$` liest sie in derselben Reihenfolge wieder ein. Ein Feld ohne Index füllt alle Elemente. Danach steht der Lesezeiger hinter dem letzten gelesenen Wert. `EOF(n)` ist 1, wenn nichts mehr folgt. Lesen über das Ende hinaus ist ein Fehler. In eine zum Lesen geöffnete Datei kann man nicht schreiben. Zum Lesen dessen, was `WRITE` geschrieben hat, die Datei schließen und mit `READ` neu öffnen.
+
+Jeder Wert steht in einer eigenen Zeile. Zahlen erscheinen wie bei `PRINT`, Zeichenketten in Anführungszeichen. Ein Anführungszeichen in der Zeichenkette wird verdoppelt, ein Zeilenumbruch als `\n`.
+
+Gedruckt wird `Ada 7`.
+
+```
+OPEN FILE 1,"names.dat",WRITE
+name$:="Ada"
+age#:=7
+WRITE FILE 1: name$, age#
+CLOSE FILE 1
+OPEN FILE 1,"names.dat",READ
+WHILE NOT EOF(1) DO
+  READ FILE 1: name$, age#
+  PRINT name$, " ", age#
+ENDWHILE
+CLOSE
+```
+
+Die Datei `names.dat` entsteht im Arbeitsverzeichnis. `APPEND`, `RANDOM`, `PRINT FILE` und `INPUT FILE` gibt es nicht.
+
+### GOTO
+
+`name:` ist eine Marke. `GOTO name` springt dorthin. Der Sprung bleibt im Hauptprogramm oder in derselben Prozedur. `GOTO` im Direktmodus ist ein Fehler.
+
+Gedruckt wird nur `yes`.
+
+```
+GOTO there
+PRINT "no"
+there:
+PRINT "yes"
+```
+
+## 8. Kommandos
+
+| Kommando | Wirkung |
+| --- | --- |
+| `RUN` | Prüft die Struktur und führt das Programm ab der kleinsten Zeilennummer aus. |
+| `LIST` | Zeigt das Programm oder einen Zeilenbereich, eingerückt und mit großen Schlüsselwörtern. |
+| `AUTO` | Vergibt beim Eingeben fortlaufende Zeilennummern. |
+| `NEW` | Löscht das Programm. |
+| `LOAD` | Ersetzt das Programm durch eine Textdatei. Der Lauf startet erst mit `RUN`. |
+| `SAVE` | Schreibt das Programm so, wie `LIST` es zeigt. |
+| `DEL` | Löscht einen Zeilenbereich. |
+| `RENUM` | Nummeriert neu. |
+| `SCAN` | Prüft die Struktur, ohne das Programm auszuführen. |
+| `CON` | Setzt nach `STOP` oder einem nicht abgefangenen Fehler fort. |
+| `EXIT` | Beendet GoComal. |
+
+`LOAD` und `SAVE` nehmen den Dateinamen in Anführungszeichen oder als Pfad. Eine Gerätenummer wie auf dem C64 wird ignoriert.
+
+```
+> LOAD "examples/hello.cml"
+> LOAD examples/hello.cml
+> LOAD "examples/hello.cml", 8
+> SAVE examples/hello.cml
+```
+
+Der Pfad gilt relativ zum Arbeitsverzeichnis. Schlägt das Lesen oder die Syntax einer Zeile fehl, bleibt das bisherige Programm stehen.
+
+`LIST` ohne Bereich zeigt das ganze Programm. Der Bereich hat dieselbe Form wie bei `DEL`. Fehlen in dem Bereich Zeilen, bleibt die Ausgabe leer. Die Einrückung ist die des ganzen Programms, auch wenn `FOR` oder `PROC` vor dem Bereich stehen.
+
+```
+> LIST 20
+> LIST -30
+> LIST 40-
+> LIST 10-50
+```
+
+`AUTO` schaltet auf die Eingabe von Programmzeilen um. Die nächste Zeilennummer steht als Prompt. `AUTO` beginnt bei 10 und zählt in Zehnerschritten. `AUTO 100` setzt den Start, `AUTO 100,5` Start und Schritt, `AUTO ,20` nur den Schritt. Eine Eingabe ohne eigene Nummer bekommt die angebotene Nummer. Eine Eingabe mit eigener Nummer ändert eine andere Zeile und lässt die Folge stehen, außer sie trifft genau die angebotene Nummer. Eine leere Eingabe beendet `AUTO`. Eine fehlerhafte Zeile behält ihre Nummer, damit sie wiederholt werden kann. Passt die nächste Nummer nicht mehr in 1 bis 9999, endet `AUTO` nach der letzten gültigen Zeile. Kommandos wie `LIST` oder `RUN` sind in diesem Modus Programmzeilen. Dafür zuerst die leere Eingabe.
+
+```
+> AUTO 100,10
+100 PRINT "a"
+110 PRINT "b"
+120
+>
+```
+
+`DEL` ohne Bereich ist ein Fehler.
+
+```
+> DEL 20
+> DEL -30
+> DEL 40-
+> DEL 10-50
+```
+
+`DEL n` löscht eine Zeile, `DEL -n` die Zeilen 1 bis n, `DEL n-` die Zeilen n bis 9999, `DEL n-m` den Bereich einschließlich beider Enden.
+
+`RENUM` ohne Angaben beginnt bei 10 und zählt in Zehnerschritten. `RENUM 100` setzt den Start, `RENUM 100,5` Start und Schritt, `RENUM ,20` nur den Schritt. Start und Schritt sind mindestens 1. Passt eine neue Nummer nicht mehr in 1 bis 9999, bleibt die alte Nummerierung. Marken sind Namen, `RENUM` schreibt sie nicht um.
+
+`CON` gilt nur im Direktmodus. Nach `STOP` geht es in der nächsten Zeile weiter, nach einem nicht abgefangenen Fehler noch einmal in der fehlerhaften Zeile. Zuweisungen im Direktmodus bleiben erhalten und ändern das unterbrochene Programm mit. `RUN` beginnt immer vorn. Eine Änderung am Programmtext (`LOAD`, `NEW`, eine neue oder gelöschte Zeile, `DEL`, `RENUM`) verwirft die Fortsetzung. `CON` meldet dann, dass kein Programm unterbrochen ist.
+
+Steht `STOP` in einer Prozedur, läuft `CON` in dieser Prozedur weiter. Endet sie, geht es in der Zeile nach dem Aufruf weiter. Steht `STOP` in einer Funktion, die mitten in einem Ausdruck aufgerufen wurde, gilt dasselbe: nach dem Ende der Funktion kommt die Zeile nach dem Aufruf, der Ausdruck wird nicht an der alten Stelle weitergerechnet.
+
+Ein nicht abgefangener Fehler in einer Prozedur oder Funktion beendet diesen Aufruf. `CON` führt dann die aufrufende Zeile noch einmal aus.
+
+## 9. Beispiele
+
+```
+> LOAD examples/hello.cml
+> RUN
+Hello, World
+1
+2
+3
+```
+
+| Datei | Inhalt |
+| --- | --- |
+| `examples/hello.cml` | Zuweisung, `PRINT`, `FOR` |
+| `examples/loop.cml` | `WHILE` und `IF`/`ELSE` |
+| `examples/proc.cml` | Prozedur und Funktion |
+| `examples/closed.cml` | `REF`, `CLOSED`, `IMPORT` |
+| `examples/dim.cml` | Feld und Teilzeichenkette |
+| `examples/data.cml` | `DATA`, `READ`, `RESTORE`, `EOD` |
+| `examples/jump.cml` | Marke und `GOTO` |
+| `examples/functions.cml` | Eingebaute Funktionen |
+| `examples/case.cml` | `CASE` / `WHEN` / `OTHERWISE` |
+| `examples/output.cml` | `ZONE`, `TAB`, `PRINT USING` |
+| `examples/trap.cml` | `TRAP`, `RETRY`, `CON` nach `STOP` |
+| `examples/file.cml` | `OPEN`, `WRITE FILE`, `READ FILE`, `EOF` |
+
+## 10. Noch nicht umgesetzt
+
+Diese Wörter kann der Tokenizer schon erkennen. Als Anweisung meldet GoComal, dass sie noch nicht unterstützt werden:
+
+`PEEK`, `POKE`, `SYS`. `APPEND`, `RANDOM`, `PRINT FILE` und `INPUT FILE` gibt es nicht.
+
+Ebenfalls später: mehrere Anweisungen in einer Zeile, binäres Laden und Speichern. `LIST` in eine Datei und `LIST` einer einzelnen Prozedur gibt es nicht. `TRAP ESC` und `CON` nach Abbruch durch die Taste gibt es nicht.
