@@ -72,6 +72,13 @@ func TestLoadRunExamples(t *testing.T) {
 	assert.Equal(t, "3\n", buf.String())
 }
 
+func TestLoadAndRunMethods(t *testing.T) {
+	s, buf := session(t)
+	require.NoError(t, s.Load("../../examples/hello.cml"))
+	require.NoError(t, s.Run())
+	assert.Equal(t, "Hello, World\n1\n2\n3\n", buf.String())
+}
+
 func TestLoadKeepsProgramOnSyntaxError(t *testing.T) {
 	dir := t.TempDir()
 	bad := filepath.Join(dir, "bad.cml")

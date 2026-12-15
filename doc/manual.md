@@ -19,6 +19,13 @@ scripts\start.cmd
 
 After the banner the prompt is `READY>` and the cursor is a block. From the second input onward the prompt is `>`. An empty input does nothing. End of input (on Windows Ctrl+Z, then Enter) leaves GoComal the same way `EXIT` does.
 
+A program file may be given on the command line. It is loaded and the prompt stays open. `-run` loads the file, runs it, and leaves the process once the program has finished. In that mode the banner and version are printed only with `-v`. Errors and the program's own output are always printed.
+
+```
+gocomal examples\hello.cml
+gocomal -run examples\hello.cml
+```
+
 Errors are printed as `err: …`.
 
 ## 2. The program

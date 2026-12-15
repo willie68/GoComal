@@ -19,6 +19,13 @@ scripts\start.cmd
 
 Nach dem Banner steht `READY>` und der Cursor ist ein Block. Ab der zweiten Eingabe lautet die Eingabeaufforderung nur noch `>`. Eine leere Eingabe tut nichts. Das Programmende der Eingabe (unter Windows Strg+Z, dann Enter) beendet GoComal genauso wie `EXIT`.
 
+Eine Programmdatei kann beim Start mitgegeben werden. Sie wird geladen, die Eingabe bleibt offen. `-run` lädt die Datei, führt sie aus und beendet den Prozess, sobald das Programm durchgelaufen ist. Banner und Version gibt es in diesem Modus nur mit `-v`. Fehler und die Ausgabe des Programms erscheinen immer.
+
+```
+gocomal examples\hello.cml
+gocomal -run examples\hello.cml
+```
+
 Fehler erscheinen als `err: …`.
 
 ## 2. Programm

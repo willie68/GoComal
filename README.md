@@ -19,7 +19,12 @@ go build -o bin/gocomal ./cmd
 ./bin/gocomal
 ```
 
-Nach dem Banner erscheint `READY>`. Beispiele:
+Nach dem Banner erscheint `READY>`. Eine Datei beim Start wird geladen, die Eingabe bleibt offen. `-run` führt sie aus und beendet den Prozess. Banner und Version erscheinen dabei nur mit `-v`.
+
+```bash
+go run ./cmd examples/hello.cml
+go run ./cmd -run examples/hello.cml
+```
 
 ```
 > LOAD examples/hello.cml

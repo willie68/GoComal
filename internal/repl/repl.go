@@ -213,6 +213,16 @@ func (s *Session) direct(tokens []tokenizer.Token) (bool, error) {
 	}
 }
 
+// Load ersetzt das Programm durch eine Textdatei.
+func (s *Session) Load(path string) error {
+	return s.load(path)
+}
+
+// Run führt das Programm im Speicher aus.
+func (s *Session) Run() error {
+	return runtime.RunInput(s.Program, s.Env, s.Out, s.In)
+}
+
 func (s *Session) load(path string) error {
 	lines, err := program.ParseFile(path)
 	if err != nil {
