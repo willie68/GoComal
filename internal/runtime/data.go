@@ -121,6 +121,9 @@ func zeroVal(name string) Value {
 }
 
 func (m *machine) doInput(s *parser.InputStmt) error {
+	if s.File != nil {
+		return m.doInputFile(s)
+	}
 	if s.Prompt != nil {
 		v, err := m.eval(s.Prompt)
 		if err != nil {

@@ -587,6 +587,95 @@ func TestFiles(t *testing.T) {
 	assert.Contains(t, err.Error(), "Dateiende")
 }
 
+func TestFileModes(t *testing.T) {
+	dir := t.TempDir()
+	seq := filepath.ToSlash(filepath.Join(dir, "seq.dat"))
+	rnd := filepath.ToSlash(filepath.Join(dir, "rnd.dat"))
+	src := fmt.Sprintf(`
+10 OPEN FILE 1,"%s",WRITE
+20 a$:="Ada"
+30 n#:=7
+40 PRINT FILE 1: a$, n#
+50 PRINT FILE 1: USING "##": 3
+60 CLOSE FILE 1
+70 OPEN FILE 1,"%s",READ
+80 INPUT FILE 1: a$, n#
+90 PRINT a$, " ", n#
+100 INPUT FILE 1: t$
+110 PRINT t$
+120 CLOSE FILE 1
+130 OPEN FILE 1,"%s",APPEND
+140 b$:="Bob"
+150 PRINT FILE 1: b$
+160 CLOSE FILE 1
+170 OPEN FILE 1,"%s",READ
+180 INPUT FILE 1: a$, n#
+190 INPUT FILE 1: t$
+200 INPUT FILE 1: b$
+210 PRINT b$
+220 CLOSE FILE 1
+230 OPEN FILE 2,"%s",RANDOM 32
+240 WRITE FILE 2,2: b$
+250 WRITE FILE 2,1: a$, n#
+260 CLOSE FILE 2
+270 OPEN FILE 2,"%s",RANDOM 32 READONLY
+280 READ FILE 2,1: a$, n#
+290 READ FILE 2,2: c$
+300 PRINT c$
+310 PRINT a$, " ", n#
+320 CLOSE
+`, seq, seq, seq, seq, rnd, rnd)
+	mustRun(t, src, "Ada 7\n 3\nBob\nBob\nAda 7\n")
+
+	body, err := os.ReadFile(filepath.Join(dir, "seq.dat"))
+	require.NoError(t, err)
+	assert.Equal(t, "Ada\n7\n 3\nBob\n", string(body))
+
+	env := NewEnv()
+	t.Cleanup(env.CloseFiles)
+	run := func(text string) error {
+		lines, err := program.ParseSource(text)
+		require.NoError(t, err)
+		p := program.New()
+		p.SetLines(lines)
+		return Run(p, env, &bytes.Buffer{})
+	}
+	err = run(fmt.Sprintf("10 OPEN FILE 1,\"%s\",APPEND\n", filepath.ToSlash(filepath.Join(dir, "missing.dat"))))
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "nicht gefunden")
+
+	err = run(fmt.Sprintf("10 OPEN FILE 1,\"%s\",READ\n20 READ FILE 1,1: a$\n", seq))
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "nur bei RANDOM")
+
+	err = run(fmt.Sprintf("10 OPEN FILE 1,\"%s\",RANDOM 4\n20 s$:=\"too-long\"\n30 WRITE FILE 1: s$\n", rnd))
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "Datensatznummer erwartet")
+
+	err = run(fmt.Sprintf("10 OPEN FILE 1,\"%s\",RANDOM 4\n20 s$:=\"too-long\"\n30 WRITE FILE 1,1: s$\n", rnd))
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "Datensatz zu lang")
+
+	err = run(fmt.Sprintf("10 OPEN FILE 1,\"%s\",RANDOM 32 READONLY\n20 WRITE FILE 1,1: s$\n30 s$:=\"x\"\n", rnd))
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "nur zum Lesen")
+}
+
+func TestFileModesExample(t *testing.T) {
+	wd, err := os.Getwd()
+	require.NoError(t, err)
+	dir := t.TempDir()
+	t.Cleanup(func() { _ = os.Chdir(wd) })
+	require.NoError(t, os.Chdir(dir))
+	lines, err := program.ParseFile(filepath.Join(wd, "../../examples/files.cml"))
+	require.NoError(t, err)
+	p := program.New()
+	p.SetLines(lines)
+	var buf bytes.Buffer
+	require.NoError(t, Run(p, NewEnv(), &buf))
+	assert.Equal(t, "Ada 7\nAda 7\nBob\nBob\nAda 7\n", buf.String())
+}
+
 func TestFileExample(t *testing.T) {
 	wd, err := os.Getwd()
 	require.NoError(t, err)

@@ -1,52 +1,66 @@
 # GoComal
 
-Die Bedienung steht in [doc/benutzer.md](doc/benutzer.md). The English handbook is [doc/manual.md](doc/manual.md).
+COMAL-80-Interpreter in Go für den PC. Bildungsprojekt: zuerst der Sprachkern auf dem PC, später ein Interpreter in 6502-Assembler für die W6502SBC.
 
-At first GoComal is a Comal implementation in GO Language. 
-It's been made only for educational reasons.
+Bedienung und Sprachumfang: [doc/benutzer.md](doc/benutzer.md) · English: [doc/manual.md](doc/manual.md). OpenComal-Referenz (nicht alles umgesetzt): [doc/opencomal.md](doc/opencomal.md).
 
-The idea behind it, is to learn how to do a Comal Interpreter in a very basic language, because the second step is doing a comal interpreter in 6502 Assembly Language for my W6502SBC. 
+## Start
 
-And now i switch to german language! :-)
+Go 1.19+ im Projektverzeichnis:
 
-Ein paar Ideen für den Comal Interpreter, völlig unsortiert, was mein Hirn so ausspuckt.
+```bash
+go run ./cmd
+```
 
-- Der Interpreter erkennt an dem 1. Token einer Zeile, ob er Sie direkt ausführen oder speichern muss. Steht da eine Zahl im Bereich von 1-9999 wird die Zeile gespeichert. 
+Oder bauen und starten:
 
-- Format einer Eingabe-Zeile
+```bash
+go build -o bin/gocomal ./cmd
+./bin/gocomal
+```
 
-  - interaktiv: [Statement]{; Statement} // comment
-  - persistent: #### [Statement]{; Statement} // comment, 
-    max 255 Zeichen, 
+Nach dem Banner erscheint `READY>`. Beispiele:
 
-- Datenstruktur für Ablage in Speicher
+```
+> LOAD examples/hello.cml
+> RUN
+Hello, World
+1
+2
+3
+```
 
-  \# : next Statement
+Tests: `go test ./...`
 
-  \#\# : Zeilennummer
+## Was läuft
 
-  {#} : 0 <= x < 128: Token 
+- REPL mit Programmspeicher: Zeilen 1–9999 ablegen, ersetzen, löschen; Direktmodus ohne Nummer
+- Kommandos: `LOAD`, `SAVE`, `LIST`, `RUN`, `NEW`, `DEL`, `RENUM`, `AUTO`, `SCAN`, `CON`, `EXIT`
+- Ausdrücke, Variablen (`a`, `n#`, `s$`), `PRINT` (inkl. `ZONE`, `TAB`, `PRINT USING`)
+- Steuerung: `IF`/`ELIF`/`ELSE`, `FOR`/`DOWNTO`, `WHILE`, `REPEAT`, `CASE`, `STOP`/`END`
+- `PROC`/`FUNC` mit `REF`, `CLOSED`, `IMPORT`; `DIM`, `INPUT`, `DATA`/`READ`/`RESTORE`, `GOTO`
+- Dateien: `OPEN`/`CLOSE` mit `READ`, `WRITE`, `APPEND`, `RANDOM`, `READ FILE`/`WRITE FILE`, `PRINT FILE`/`INPUT FILE`, `EOF`; Fehlerbehandlung mit `TRAP`/`RETRY`
+- Beispiele unter `examples/`
 
-  ​		x= 128: Nullterminierter String mit nicht interpretierten Statements.
+Noch nicht: `PEEK`/`POKE`/`SYS`, mehrere Anweisungen pro Zeile, binäres Laden/Speichern, Abbruch per Taste. Details in [doc/benutzer.md](doc/benutzer.md) Abschnitt 10.
 
-  ​		x= 129: nullterminierter Kommentar
+Die tokenisierte 6502-Speicherablage (Pages) aus früheren Notizen ist die spätere Zielmaschine, nicht der aktuelle PC-Interpreter.
 
-- Benutze Pages
+## Aufbau
 
-  - Page 0: ZP im Bereich $80... für verschiedenen Systemweite Variablen
-  - Page 1: CPU Stack: tabu
-  - Page 2: Eingabebuffer, 
-  - Page 3: Interaktiver Bereich
-  - Page 4: Beginn des Programmspeichers
-  - Page 127: Programmstack, wächst nach unten 
-
-- Zunächst einmal nur Comal-80 Umfang, evtl. später OpenComal Unterstützung
-
-- Die Struktur ist sehr stark an die Version für den 6502 Assembler angelehnt.
+| Paket | Aufgabe |
+| --- | --- |
+| `cmd` | Einstieg, Banner, Eingabeschleife |
+| `internal/tokenizer` | Zeile → Token |
+| `internal/parser` | Token → Anweisung/Ausdruck |
+| `internal/program` | Programmspeicher, Laden von Text |
+| `internal/listing` | `LIST`/`SAVE`-Darstellung |
+| `internal/runtime` | Auswertung und Ausführung |
+| `internal/repl` | Kommandos und Direktmodus |
 
 ## Release
 
-Neue Versionen erscheinen auf GitHub, sobald ein Tag `v*` gepusht wird. Das erledigt GoReleaser in `.github/workflows/release.yml` mit der Konfiguration `.goreleaser.yaml`. Gebaut wird `gocomal` für Windows, Linux und macOS (amd64). Die Versionsnummer kommt aus dem Tag und steht nach dem Banner (`Version v0.1.0`). Ohne Release-Build steht dort `dev`.
+Neue Versionen erscheinen auf GitHub, sobald ein Tag `v*` gepusht wird. GoReleaser (`.github/workflows/release.yml`, `.goreleaser.yaml`) baut `gocomal` für Windows, Linux und macOS (amd64). Die Versionsnummer kommt aus dem Tag und steht nach dem Banner (`Version v0.1.0`). Ohne Release-Build steht dort `dev`.
 
 ```bash
 git tag v0.1.0

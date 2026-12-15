@@ -399,13 +399,15 @@ DATA "after"
 
 Here `before` is skipped. The program prints `after`.
 
-### OPEN, CLOSE, READ FILE, WRITE FILE
+### OPEN, CLOSE, and files
 
-`OPEN FILE n,name$,READ` opens an existing file for reading. `OPEN FILE n,name$,WRITE` creates it and writes it from the start. `n` is an integer from 1 to 32767. The same number must not be open twice. `CLOSE FILE n,m` closes the named files. `CLOSE` without anything else closes all of them. `NEW`, `RUN`, and `EXIT` close them as well.
+`OPEN FILE n,name$,READ` opens an existing file for reading. `OPEN FILE n,name$,WRITE` creates it and writes it from the start. `OPEN FILE n,name$,APPEND` opens an existing file and writes after the last value; a missing file is an error. `n` is an integer from 1 to 32767. The same number must not be open twice. `CLOSE FILE n,m` closes the named files. `CLOSE` without anything else closes all of them. `NEW`, `RUN`, and `EXIT` close them as well.
 
-`WRITE FILE n: a,b$` writes the values one after another. An array without an index writes every element. `READ FILE n: a,b$` reads them back in the same order. An array without an index fills every element. The read pointer then stands after the last value read. `EOF(n)` is 1 when nothing follows. Reading past the end is an error. A file opened for reading cannot be written. To read what `WRITE` just wrote, close the file and open it again with `READ`.
+`WRITE FILE n: a,b$` writes variables. An array without an index writes every element. `READ FILE n: a,b$` reads them back. An array without an index fills every element. The read pointer then stands after the last value read. `EOF(n)` is 1 when nothing follows. Reading past the end is an error. A file opened for reading accepts no writing, and a file opened for writing accepts no reading. To read what was just written, close the file and open it again with `READ`.
 
-Each value stands on its own line. Numbers appear as they do with `PRINT`. Strings are in quotes. A quote inside the string is doubled. A line break is written as `\n`.
+`READ`/`WRITE` store each value on its own line. Numbers appear as they do with `PRINT`. Strings are in quotes. A quote inside the string is doubled. A line break is written as `\n`.
+
+`PRINT FILE n: expression, expression` writes expressions as text, again one value per line, without quotes. `USING` formats the line as it does on the screen. `;` and `,` do not change the file. `TAB` does not apply to files. `INPUT FILE n: var, var` reads one line per variable and interprets it according to the variable's type, like `INPUT` from the keyboard. Quotes at both ends are removed.
 
 The program prints `Ada 7`.
 
@@ -423,7 +425,18 @@ ENDWHILE
 CLOSE
 ```
 
-The file `names.dat` appears in the working directory. `APPEND`, `RANDOM`, `PRINT FILE`, and `INPUT FILE` are not available.
+The file `names.dat` appears in the working directory.
+
+`OPEN FILE n,name$,RANDOM length` opens a file with a fixed record length in bytes, from 1 to 65535. A missing file is created. `READONLY` forbids writing, `WRITEONLY` forbids reading. Every access names the record number, starting at 1. The record is replaced as a whole. If the contents do not fit, that is an error. A record number past the end fills the gap with empty records. For a `RANDOM` file, `EOF(n)` is 1 while no record exists yet.
+
+```
+OPEN FILE 2,"rnd.dat",RANDOM 32
+WRITE FILE 2,1: name$, age#
+CLOSE FILE 2
+OPEN FILE 2,"rnd.dat",RANDOM 32 READONLY
+READ FILE 2,1: name$, age#
+CLOSE
+```
 
 ### GOTO
 
@@ -528,11 +541,12 @@ Hello, World
 | `examples/output.cml` | `ZONE`, `TAB`, `PRINT USING` |
 | `examples/trap.cml` | `TRAP`, `RETRY`, `CON` after `STOP` |
 | `examples/file.cml` | `OPEN`, `WRITE FILE`, `READ FILE`, `EOF` |
+| `examples/files.cml` | `APPEND`, `PRINT FILE`, `INPUT FILE`, `RANDOM` |
 
 ## 10. Not implemented yet
 
 The tokenizer already recognizes these words. As a statement GoComal reports that they are not supported yet:
 
-`PEEK`, `POKE`, `SYS`. `APPEND`, `RANDOM`, `PRINT FILE`, and `INPUT FILE` are not available.
+`PEEK`, `POKE`, `SYS`.
 
 Also later: several statements on one line, binary load and save. `LIST` into a file and `LIST` of a single procedure are not available. There is no `TRAP ESC` and no `CON` after a key interrupt.

@@ -484,6 +484,20 @@ func (p *parser) dimItem() (DimItem, error) {
 func (p *parser) inputStmt() (Stmt, error) {
 	p.advance()
 	st := &InputStmt{}
+	if p.peek().Kind == tokenizer.File {
+		file, rec, err := p.fileAddr()
+		if err != nil {
+			return nil, err
+		}
+		vars, err := p.lvalueList()
+		if err != nil {
+			return nil, err
+		}
+		st.File = file
+		st.Rec = rec
+		st.Vars = vars
+		return st, nil
+	}
 	if p.peek().Kind == tokenizer.Str && p.pos+1 < len(p.tok) && p.tok[p.pos+1].Kind == tokenizer.Colon {
 		st.Prompt = &StringExpr{Value: p.advance().Text}
 		p.advance()
@@ -520,11 +534,15 @@ func (p *parser) dataStmt() (Stmt, error) {
 func (p *parser) readStmt() (Stmt, error) {
 	p.advance()
 	if p.peek().Kind == tokenizer.File {
-		num, vars, err := p.fileItems()
+		num, rec, err := p.fileAddr()
 		if err != nil {
 			return nil, err
 		}
-		return &ReadFileStmt{File: num, Vars: vars}, nil
+		vars, err := p.lvalueList()
+		if err != nil {
+			return nil, err
+		}
+		return &ReadFileStmt{File: num, Rec: rec, Vars: vars}, nil
 	}
 	vars, err := p.lvalueList()
 	if err != nil {
@@ -555,16 +573,40 @@ func (p *parser) openStmt() (Stmt, error) {
 		return nil, fmt.Errorf(", erwartet")
 	}
 	p.advance()
-	mode := p.peek().Kind
-	switch mode {
-	case tokenizer.Read, tokenizer.Write:
+	st := &OpenStmt{File: num, Name: name}
+	switch p.peek().Kind {
+	case tokenizer.Read:
+		st.Mode = OpenRead
 		p.advance()
-	case tokenizer.Append, tokenizer.Random:
-		return nil, fmt.Errorf("%s wird noch nicht unterstützt", p.peek().Text)
+	case tokenizer.Write:
+		st.Mode = OpenWrite
+		p.advance()
+	case tokenizer.Append:
+		st.Mode = OpenAppend
+		p.advance()
+	case tokenizer.Random:
+		st.Mode = OpenRandom
+		p.advance()
+		length, err := p.expr()
+		if err != nil {
+			return nil, err
+		}
+		st.RecLen = length
+		if p.peek().Kind == tokenizer.ReadOnly {
+			st.ReadOnly = true
+			p.advance()
+		}
+		if p.peek().Kind == tokenizer.WriteOnly {
+			if st.ReadOnly {
+				return nil, fmt.Errorf("READONLY oder WRITEONLY")
+			}
+			st.WriteOnly = true
+			p.advance()
+		}
 	default:
-		return nil, fmt.Errorf("READ oder WRITE erwartet")
+		return nil, fmt.Errorf("READ, WRITE, APPEND oder RANDOM erwartet")
 	}
-	return &OpenStmt{File: num, Name: name, Write: mode == tokenizer.Write}, nil
+	return st, nil
 }
 
 func (p *parser) closeStmt() (Stmt, error) {
@@ -585,35 +627,40 @@ func (p *parser) closeStmt() (Stmt, error) {
 
 func (p *parser) writeStmt() (Stmt, error) {
 	p.advance()
-	if p.peek().Kind != tokenizer.File {
-		return nil, fmt.Errorf("FILE erwartet")
-	}
-	num, vars, err := p.fileItems()
+	num, rec, err := p.fileAddr()
 	if err != nil {
 		return nil, err
 	}
-	return &WriteStmt{File: num, Vars: vars}, nil
+	vars, err := p.lvalueList()
+	if err != nil {
+		return nil, err
+	}
+	return &WriteStmt{File: num, Rec: rec, Vars: vars}, nil
 }
 
-// fileItems liest FILE nummer: ziel, ziel. Das Schlüsselwort FILE steht noch an.
-func (p *parser) fileItems() (Expr, []LValue, error) {
+// fileAddr liest FILE nummer[, satz]:. Das Schlüsselwort FILE steht noch an.
+func (p *parser) fileAddr() (Expr, Expr, error) {
+	if p.peek().Kind != tokenizer.File {
+		return nil, nil, fmt.Errorf("FILE erwartet")
+	}
 	p.advance()
 	num, err := p.expr()
 	if err != nil {
 		return nil, nil, err
 	}
+	var rec Expr
 	if p.peek().Kind == tokenizer.Comma {
-		return nil, nil, fmt.Errorf("nur sequentielle Dateien")
+		p.advance()
+		rec, err = p.expr()
+		if err != nil {
+			return nil, nil, err
+		}
 	}
 	if p.peek().Kind != tokenizer.Colon {
 		return nil, nil, fmt.Errorf(": erwartet")
 	}
 	p.advance()
-	vars, err := p.lvalueList()
-	if err != nil {
-		return nil, nil, err
-	}
-	return num, vars, nil
+	return num, rec, nil
 }
 
 func (p *parser) restoreStmt() (Stmt, error) {
@@ -683,6 +730,14 @@ func (p *parser) zoneStmt() (Stmt, error) {
 func (p *parser) printStmt() (Stmt, error) {
 	p.advance()
 	st := &PrintStmt{}
+	if p.peek().Kind == tokenizer.File {
+		file, rec, err := p.fileAddr()
+		if err != nil {
+			return nil, err
+		}
+		st.File = file
+		st.Rec = rec
+	}
 	if p.peek().Kind == tokenizer.Colon && p.pos+1 < len(p.tok) && p.tok[p.pos+1].Kind == tokenizer.Using {
 		p.advance()
 	}

@@ -28,6 +28,9 @@ func (m *machine) doZone(s *parser.ZoneStmt) error {
 }
 
 func (m *machine) doPrint(s *parser.PrintStmt) error {
+	if s.File != nil {
+		return m.doPrintFile(s)
+	}
 	if s.Using != nil {
 		return m.doPrintUsing(s)
 	}
@@ -54,29 +57,7 @@ func (m *machine) doPrint(s *parser.PrintStmt) error {
 }
 
 func (m *machine) doPrintUsing(s *parser.PrintStmt) error {
-	fv, err := m.eval(s.Using)
-	if err != nil {
-		return err
-	}
-	if fv.Kind != valStr {
-		return fmt.Errorf("USING: Zeichenkette erwartet")
-	}
-	nums := make([]float64, len(s.Exprs))
-	for i, e := range s.Exprs {
-		if i < len(s.Tabs) && s.Tabs[i] {
-			return fmt.Errorf("USING: Zahl erwartet")
-		}
-		v, err := m.eval(e)
-		if err != nil {
-			return err
-		}
-		f, ok := asFloat(v)
-		if !ok {
-			return fmt.Errorf("USING: Zahl erwartet")
-		}
-		nums[i] = f
-	}
-	text, err := renderUsing(fv.Str, nums)
+	text, err := m.usingText(s)
 	if err != nil {
 		return err
 	}
@@ -85,6 +66,32 @@ func (m *machine) doPrintUsing(s *parser.PrintStmt) error {
 		m.newline()
 	}
 	return nil
+}
+
+func (m *machine) usingText(s *parser.PrintStmt) (string, error) {
+	fv, err := m.eval(s.Using)
+	if err != nil {
+		return "", err
+	}
+	if fv.Kind != valStr {
+		return "", fmt.Errorf("USING: Zeichenkette erwartet")
+	}
+	nums := make([]float64, len(s.Exprs))
+	for i, e := range s.Exprs {
+		if i < len(s.Tabs) && s.Tabs[i] {
+			return "", fmt.Errorf("USING: Zahl erwartet")
+		}
+		v, err := m.eval(e)
+		if err != nil {
+			return "", err
+		}
+		f, ok := asFloat(v)
+		if !ok {
+			return "", fmt.Errorf("USING: Zahl erwartet")
+		}
+		nums[i] = f
+	}
+	return renderUsing(fv.Str, nums)
 }
 
 func (m *machine) doTab(e parser.Expr) error {

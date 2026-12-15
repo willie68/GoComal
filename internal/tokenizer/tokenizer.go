@@ -101,6 +101,7 @@ const (
 	Randomize
 	Read
 	ReadOnly
+	WriteOnly
 	Ref
 	Repeat
 	Renum
@@ -195,7 +196,7 @@ func init() {
 		{Mod, "MOD"}, {New, "NEW"}, {Next, "NEXT"}, {Not, "NOT"}, {Of, "OF"},
 		{Open, "OPEN"}, {Or, "OR"}, {Ord, "ORD"}, {Otherwise, "OTHERWISE"}, {Page, "PAGE"},
 		{Peek, "PEEK"}, {Poke, "POKE"}, {Print, "PRINT"}, {Proc, "PROC"},
-		{Random, "RANDOM"}, {Randomize, "RANDOMIZE"}, {Read, "READ"}, {ReadOnly, "READONLY"},
+		{Random, "RANDOM"}, {Randomize, "RANDOMIZE"}, {Read, "READ"}, {ReadOnly, "READONLY"}, {WriteOnly, "WRITEONLY"},
 		{Ref, "REF"}, {Repeat, "REPEAT"}, {Renum, "RENUM"}, {Restore, "RESTORE"}, {Return, "RETURN"}, {Retry, "RETRY"},
 		{Rnd, "RND"}, {Run, "RUN"}, {Save, "SAVE"}, {Scan, "SCAN"},
 		{Sgn, "SGN"}, {Sin, "SIN"}, {Sqr, "SQR"}, {Step, "STEP"}, {Stop, "STOP"},

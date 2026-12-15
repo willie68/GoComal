@@ -9,6 +9,8 @@ type Stmt interface{ stmt() }
 type Expr interface{ expr() }
 
 type PrintStmt struct {
+	File  Expr
+	Rec   Expr
 	Using Expr
 	Exprs []Expr
 	Tabs  []bool
@@ -93,6 +95,8 @@ type DimStmt struct {
 }
 
 type InputStmt struct {
+	File   Expr
+	Rec    Expr
 	Prompt Expr
 	Vars   []LValue
 }
@@ -105,10 +109,23 @@ type ReadStmt struct {
 	Vars []LValue
 }
 
+// OpenMode ist die Zugriffsart von OPEN FILE.
+type OpenMode int
+
+const (
+	OpenRead OpenMode = iota
+	OpenWrite
+	OpenAppend
+	OpenRandom
+)
+
 type OpenStmt struct {
-	File  Expr
-	Name  Expr
-	Write bool
+	File      Expr
+	Name      Expr
+	Mode      OpenMode
+	RecLen    Expr
+	ReadOnly  bool
+	WriteOnly bool
 }
 
 type CloseStmt struct {
@@ -117,11 +134,13 @@ type CloseStmt struct {
 
 type ReadFileStmt struct {
 	File Expr
+	Rec  Expr
 	Vars []LValue
 }
 
 type WriteStmt struct {
 	File Expr
+	Rec  Expr
 	Vars []LValue
 }
 

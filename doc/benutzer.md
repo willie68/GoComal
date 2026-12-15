@@ -399,13 +399,15 @@ DATA "after"
 
 Hier wird `before` übersprungen. Gedruckt wird `after`.
 
-### OPEN, CLOSE, READ FILE, WRITE FILE
+### OPEN, CLOSE und Dateien
 
-`OPEN FILE n,name$,READ` öffnet eine vorhandene Datei zum Lesen. `OPEN FILE n,name$,WRITE` legt sie neu an und schreibt sie von vorn. `n` ist eine Ganzzahl von 1 bis 32767. Dieselbe Nummer darf nicht zweimal offen sein. `CLOSE FILE n,m` schließt die genannten Dateien, `CLOSE` ohne Zusatz alle. `NEW`, `RUN` und `EXIT` schließen sie ebenfalls.
+`OPEN FILE n,name$,READ` öffnet eine vorhandene Datei zum Lesen. `OPEN FILE n,name$,WRITE` legt sie neu an und schreibt sie von vorn. `OPEN FILE n,name$,APPEND` öffnet eine vorhandene Datei und schreibt hinter dem letzten Wert; fehlt sie, ist das ein Fehler. `n` ist eine Ganzzahl von 1 bis 32767. Dieselbe Nummer darf nicht zweimal offen sein. `CLOSE FILE n,m` schließt die genannten Dateien, `CLOSE` ohne Zusatz alle. `NEW`, `RUN` und `EXIT` schließen sie ebenfalls.
 
-`WRITE FILE n: a,b$` schreibt die Werte nacheinander. Ein Feld ohne Index schreibt alle Elemente. `READ FILE n: a,b$` liest sie in derselben Reihenfolge wieder ein. Ein Feld ohne Index füllt alle Elemente. Danach steht der Lesezeiger hinter dem letzten gelesenen Wert. `EOF(n)` ist 1, wenn nichts mehr folgt. Lesen über das Ende hinaus ist ein Fehler. In eine zum Lesen geöffnete Datei kann man nicht schreiben. Zum Lesen dessen, was `WRITE` geschrieben hat, die Datei schließen und mit `READ` neu öffnen.
+`WRITE FILE n: a,b$` schreibt Variablen. Ein Feld ohne Index schreibt alle Elemente. `READ FILE n: a,b$` liest sie wieder ein. Ein Feld ohne Index füllt alle Elemente. Danach steht der Lesezeiger hinter dem letzten gelesenen Wert. `EOF(n)` ist 1, wenn nichts mehr folgt. Lesen über das Ende hinaus ist ein Fehler. Eine zum Lesen geöffnete Datei nimmt kein Schreiben an, eine zum Schreiben geöffnete kein Lesen. Zum Lesen dessen, was gerade geschrieben wurde, die Datei schließen und mit `READ` neu öffnen.
 
-Jeder Wert steht in einer eigenen Zeile. Zahlen erscheinen wie bei `PRINT`, Zeichenketten in Anführungszeichen. Ein Anführungszeichen in der Zeichenkette wird verdoppelt, ein Zeilenumbruch als `\n`.
+`READ`/`WRITE` speichern jeden Wert in einer eigenen Zeile. Zahlen erscheinen wie bei `PRINT`, Zeichenketten in Anführungszeichen. Ein Anführungszeichen in der Zeichenkette wird verdoppelt, ein Zeilenumbruch als `\n`.
+
+`PRINT FILE n: ausdruck, ausdruck` schreibt Ausdrücke als Text, ebenfalls einen Wert pro Zeile, ohne Anführungszeichen. `USING` formatiert die Zeile wie am Bildschirm. `;` und `,` ändern an der Datei nichts. `TAB` gilt nicht für Dateien. `INPUT FILE n: var, var` liest je eine Zeile und deutet sie nach der Art der Variable, wie `INPUT` von der Tastatur. Anführungszeichen am Rand fallen weg.
 
 Gedruckt wird `Ada 7`.
 
@@ -423,7 +425,18 @@ ENDWHILE
 CLOSE
 ```
 
-Die Datei `names.dat` entsteht im Arbeitsverzeichnis. `APPEND`, `RANDOM`, `PRINT FILE` und `INPUT FILE` gibt es nicht.
+Die Datei `names.dat` entsteht im Arbeitsverzeichnis.
+
+`OPEN FILE n,name$,RANDOM länge` öffnet eine Datei mit fester Satzlänge in Bytes, von 1 bis 65535. Fehlt sie, wird sie angelegt. `READONLY` verbietet das Schreiben, `WRITEONLY` das Lesen. Jeder Zugriff nennt die Satznummer ab 1. Der Satz wird komplett ersetzt. Passt der Inhalt nicht hinein, ist das ein Fehler. Eine Satznummer hinter dem Ende füllt die Lücke mit leeren Sätzen. `EOF(n)` ist bei einer `RANDOM`-Datei 1, solange noch kein Satz existiert.
+
+```
+OPEN FILE 2,"rnd.dat",RANDOM 32
+WRITE FILE 2,1: name$, age#
+CLOSE FILE 2
+OPEN FILE 2,"rnd.dat",RANDOM 32 READONLY
+READ FILE 2,1: name$, age#
+CLOSE
+```
 
 ### GOTO
 
@@ -528,11 +541,12 @@ Hello, World
 | `examples/output.cml` | `ZONE`, `TAB`, `PRINT USING` |
 | `examples/trap.cml` | `TRAP`, `RETRY`, `CON` nach `STOP` |
 | `examples/file.cml` | `OPEN`, `WRITE FILE`, `READ FILE`, `EOF` |
+| `examples/files.cml` | `APPEND`, `PRINT FILE`, `INPUT FILE`, `RANDOM` |
 
 ## 10. Noch nicht umgesetzt
 
 Diese Wörter kann der Tokenizer schon erkennen. Als Anweisung meldet GoComal, dass sie noch nicht unterstützt werden:
 
-`PEEK`, `POKE`, `SYS`. `APPEND`, `RANDOM`, `PRINT FILE` und `INPUT FILE` gibt es nicht.
+`PEEK`, `POKE`, `SYS`.
 
 Ebenfalls später: mehrere Anweisungen in einer Zeile, binäres Laden und Speichern. `LIST` in eine Datei und `LIST` einer einzelnen Prozedur gibt es nicht. `TRAP ESC` und `CON` nach Abbruch durch die Taste gibt es nicht.

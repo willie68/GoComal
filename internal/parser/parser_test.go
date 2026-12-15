@@ -148,6 +148,49 @@ func TestParseBuiltin(t *testing.T) {
 	assert.Len(t, two.Args, 2)
 }
 
+func TestParseFiles(t *testing.T) {
+	st := parse(t, `OPEN FILE 1,"a",APPEND`)
+	op, ok := st.(*OpenStmt)
+	require.True(t, ok)
+	assert.Equal(t, OpenAppend, op.Mode)
+
+	st = parse(t, `OPEN FILE 1,"a",RANDOM 40 READONLY`)
+	op, ok = st.(*OpenStmt)
+	require.True(t, ok)
+	assert.Equal(t, OpenRandom, op.Mode)
+	assert.True(t, op.ReadOnly)
+	assert.NotNil(t, op.RecLen)
+
+	st = parse(t, `OPEN FILE 2,"a",RANDOM 8 WRITEONLY`)
+	op, ok = st.(*OpenStmt)
+	require.True(t, ok)
+	assert.True(t, op.WriteOnly)
+
+	st = parse(t, `PRINT FILE 1,2: "a"; b`)
+	pr, ok := st.(*PrintStmt)
+	require.True(t, ok)
+	assert.NotNil(t, pr.File)
+	assert.NotNil(t, pr.Rec)
+	assert.Len(t, pr.Exprs, 2)
+
+	st = parse(t, `INPUT FILE 1: a$, b#`)
+	in, ok := st.(*InputStmt)
+	require.True(t, ok)
+	assert.NotNil(t, in.File)
+	assert.Nil(t, in.Rec)
+	assert.Len(t, in.Vars, 2)
+
+	st = parse(t, `READ FILE 2,3: a`)
+	rd, ok := st.(*ReadFileStmt)
+	require.True(t, ok)
+	assert.NotNil(t, rd.Rec)
+
+	st = parse(t, `WRITE FILE 2: a, b$`)
+	wr, ok := st.(*WriteStmt)
+	require.True(t, ok)
+	assert.Nil(t, wr.Rec)
+}
+
 func TestParseErrors(t *testing.T) {
 	toks, err := tokenizer.Tokenize("PEEK 1")
 	require.NoError(t, err)
