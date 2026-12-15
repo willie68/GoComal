@@ -21,6 +21,7 @@ var errHelp = errors.New("help")
 type options struct {
 	path    string
 	run     bool
+	check   bool
 	verbose bool
 }
 
@@ -42,7 +43,7 @@ func run(args []string) int {
 	restoreCursor := setBlockCursor()
 	defer restoreCursor()
 
-	if !opt.run || opt.verbose {
+	if (!opt.run && !opt.check) || opt.verbose {
 		figure.NewFigure("Go Comal", "", true).Print()
 		fmt.Printf("Version %s\n", Version)
 	}
@@ -54,6 +55,13 @@ func run(args []string) int {
 			fmt.Printf("err: %v\n", err)
 			return 1
 		}
+	}
+	if opt.check {
+		if err := session.Scan(); err != nil {
+			fmt.Printf("err: %v\n", err)
+			return 1
+		}
+		return 0
 	}
 	if opt.run {
 		if err := session.Run(); err != nil {
@@ -89,8 +97,9 @@ func parseArgs(args []string) (options, error) {
 	fs := pflag.NewFlagSet("gocomal", pflag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	run := fs.BoolP("run", "r", false, "Programm laden, ausführen und beenden")
-	verbose := fs.BoolP("verbose", "v", false, "Banner und Version auch bei --run ausgeben")
-	err := fs.Parse(acceptRun(args))
+	check := fs.BoolP("check", "c", false, "Syntax und Struktur prüfen und beenden")
+	verbose := fs.BoolP("verbose", "v", false, "Banner und Version auch bei --run und --check ausgeben")
+	err := fs.Parse(acceptLong(args))
 	if errors.Is(err, pflag.ErrHelp) {
 		return options{}, errHelp
 	}
@@ -101,22 +110,32 @@ func parseArgs(args []string) (options, error) {
 	if len(rest) > 1 {
 		return options{}, fmt.Errorf("nur eine Programmdatei")
 	}
-	opt := options{run: *run, verbose: *verbose}
+	opt := options{run: *run, check: *check, verbose: *verbose}
 	if len(rest) == 1 {
 		opt.path = rest[0]
+	}
+	if opt.run && opt.check {
+		return options{}, fmt.Errorf("-run und -check schließen sich aus")
 	}
 	if opt.run && opt.path == "" {
 		return options{}, fmt.Errorf("-run braucht eine Programmdatei")
 	}
+	if opt.check && opt.path == "" {
+		return options{}, fmt.Errorf("-check braucht eine Programmdatei")
+	}
 	return opt, nil
 }
 
-// acceptRun lässt den dokumentierten Schalter -run zu. pflag liest -run sonst als Kurzformen r, u und n.
-func acceptRun(args []string) []string {
+// acceptLong lässt die dokumentierten Schalter -run und -check zu.
+// pflag liest -run sonst als Kurzformen r, u und n.
+func acceptLong(args []string) []string {
 	out := append([]string(nil), args...)
 	for i, a := range out {
-		if strings.EqualFold(a, "-run") {
+		switch strings.ToLower(a) {
+		case "-run":
 			out[i] = "--run"
+		case "-check":
+			out[i] = "--check"
 		}
 	}
 	return out
@@ -125,10 +144,11 @@ func acceptRun(args []string) []string {
 func usageText() string {
 	fs := pflag.NewFlagSet("gocomal", pflag.ContinueOnError)
 	fs.BoolP("run", "r", false, "Programm laden, ausführen und beenden")
-	fs.BoolP("verbose", "v", false, "Banner und Version auch bei --run ausgeben")
+	fs.BoolP("check", "c", false, "Syntax und Struktur prüfen und beenden")
+	fs.BoolP("verbose", "v", false, "Banner und Version auch bei --run und --check ausgeben")
 	var b strings.Builder
 	fs.SetOutput(&b)
-	fmt.Fprint(&b, "Aufruf: gocomal [-run] [-v] [datei]\n\n")
+	fmt.Fprint(&b, "Aufruf: gocomal [-run|-check] [-v] [datei]\n\n")
 	fmt.Fprint(&b, "  datei   COMAL-Programm laden\n")
 	fs.PrintDefaults()
 	return b.String()

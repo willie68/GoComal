@@ -47,35 +47,28 @@ Zahlen: Ganzzahlvariablen (`#`) −32768 bis 32767; Gleitkomma als `float64`; le
 
 **Stufe D:** `DIM` und Indexzugriff, Teilzeichenkette, `INPUT`, `DATA`/`READ`/`RESTORE`/`EOD`, `GOTO` und Marken
 
-**Darüber hinaus schon da:** `SAVE`, `DEL`, `RENUM`, `AUTO`, `SCAN`, `CON`; `CASE`/`WHEN`/`OTHERWISE`; `ZONE`, `TAB`, `PRINT USING`; Dateien `OPEN`/`CLOSE` mit `READ`, `WRITE`, `APPEND`, `RANDOM`, `READ FILE`/`WRITE FILE`, `PRINT FILE`/`INPUT FILE`, `EOF`; `TRAP`/`HANDLER`/`RETRY`/`ERRTEXT$`/`ERRLINE`; eingebaute Funktionen `ABS`, `SGN`, `INT`, `SQR`, `LEN`, `VAL`, `STR$`, `CHR$`, `ORD`, `RND`, `EXP`, `LOG`, `SIN`, `COS`, `TAN`, `ATN`, `EOF`
+**Darüber hinaus schon da:** `SAVE` als Text (`.cml`) und binär (`.ccml`, Text bleibt die Arbeitsdarstellung), `DEL`, `RENUM`, `AUTO`, `SCAN`, `CON`; `TRAP ESC` und Abbruch von `RUN` mit Strg+C; `LIST` mit Bereich, Prozedurname und Datei; `CASE`/`WHEN`/`OTHERWISE`; `ZONE`, `TAB`, `PRINT USING`; mehrere Anweisungen je Zeile mit `;`; Dateien `OPEN`/`CLOSE` mit `READ`, `WRITE`, `APPEND`, `RANDOM`, `READ FILE`/`WRITE FILE`, `PRINT FILE`/`INPUT FILE`, `EOF`; `TRAP`/`HANDLER`/`RETRY`/`ERRTEXT$`/`ERRLINE`; eingebaute Funktionen `ABS`, `SGN`, `INT`, `SQR`, `LEN`, `VAL`, `STR$`, `CHR$`, `ORD`, `RND`, `EXP`, `LOG`, `SIN`, `COS`, `TAN`, `ATN`, `EOF`
 
 ## Noch offen
 
 Priorität und Reihenfolge sind bewusst lose; Details und aktuelle Grenzen stehen in [doc/benutzer.md](doc/benutzer.md) Abschnitt 10.
 
-### 1. Lücken im PC-Interpreter
+### 1. Formate und Editor
 
-- `PEEK`, `POKE`, `SYS` (Tokenizer kennt die Wörter schon)
-- Mehrere Anweisungen in einer Zeile (`;` als Trenner)
-- `LIST` in eine Datei und `LIST` einer einzelnen Prozedur
-- `TRAP ESC` und Abbruch eines laufenden `RUN` per Taste, danach `CON`
-- Apostroph in Namen (`set'color`), falls der Kern das braucht
-
-### 2. Formate und Editor
-
-- Binäres `LOAD`/`SAVE` (Text bleibt die Arbeitsdarstellung)
 - Eigene Editorzeile mit History (Standardeingabe genügt vorerst)
 
-### 3. OpenComal und C64-Extras (nicht Kernziel)
+### 2. OpenComal und C64-Extras (nicht Kernziel)
 
 Nur wenn gewünscht, nicht Voraussetzung für den PC-Meilenstein: `EXTERNAL`, `NAME`, `ENV`, `:+`/`:-`, Kurzschluss `AND THEN`, Grafik/Sprites/Sound.
 
-### 4. Richtung 6502
+### 3. Richtung 6502
 
 Die tokenisierte Speicherablage und die Pages (0–127) sind die Zielmaschine für die W6502SBC, kein Teil des aktuellen Go-Interpreters. Tokenarten und Sprachmodell sollen übertragbar bleiben; die Seitenaufteilung selbst kommt später.
 
 ## Bewusst nicht jetzt
 
+- `PEEK`, `POKE`, `SYS`: der PC meldet, dass der Befehl auf dieser Hardwareplattform nicht unterstützt wird
+- Apostroph in Namen (`set'color`): ein Name ist Buchstabe, danach Buchstaben und Ziffern, optional `$` oder `#` am Ende
 - Abbildung auf 6502-Pages und tokenisierte Ablage
 - voller OpenComal-Umfang aus `doc/opencomal.md`
 - C64-Grafik, Sprites, Sound

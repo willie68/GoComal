@@ -37,3 +37,28 @@ func TestFormatIndentsAndKeywords(t *testing.T) {
 0110   PRINT i#
 0120 NEXT`, got)
 }
+
+func TestProcSpan(t *testing.T) {
+	lines, err := program.ParseSource(`
+10 PROC outer
+20 PROC inner
+30 PRINT 1
+40 ENDPROC
+50 ENDPROC
+60 FUNC square(n)
+70 RETURN n*n
+80 ENDFUNC
+`)
+	assert.NoError(t, err)
+	from, to, err := ProcSpan(lines, "INNER")
+	assert.NoError(t, err)
+	assert.Equal(t, 20, from)
+	assert.Equal(t, 40, to)
+	from, to, err = ProcSpan(lines, "SQUARE")
+	assert.NoError(t, err)
+	assert.Equal(t, 60, from)
+	assert.Equal(t, 80, to)
+	_, _, err = ProcSpan(lines, "FEHLT")
+	assert.Error(t, err)
+	assert.Contains(t, err.Error(), "keine PROC oder FUNC")
+}

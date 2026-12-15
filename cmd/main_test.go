@@ -36,6 +36,29 @@ func TestParseArgs(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, opt.run)
 
+	opt, err = parseArgs([]string{"-check", "examples/data.cml"})
+	require.NoError(t, err)
+	assert.Equal(t, "examples/data.cml", opt.path)
+	assert.True(t, opt.check)
+	assert.False(t, opt.run)
+
+	opt, err = parseArgs([]string{"-c", "-v", "examples/data.cml"})
+	require.NoError(t, err)
+	assert.True(t, opt.check)
+	assert.True(t, opt.verbose)
+
+	opt, err = parseArgs([]string{"examples/data.cml", "--check"})
+	require.NoError(t, err)
+	assert.True(t, opt.check)
+
+	_, err = parseArgs([]string{"-check"})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "Programmdatei")
+
+	_, err = parseArgs([]string{"-run", "-check", "examples/data.cml"})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "schließen sich aus")
+
 	opt, err = parseArgs([]string{"examples/hello.cml", "--run"})
 	require.NoError(t, err)
 	assert.True(t, opt.run)

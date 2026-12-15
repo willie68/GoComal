@@ -41,6 +41,10 @@ func (m *machine) invoke(name string, args []parser.Expr, asFunc bool) (Value, e
 	m.hasRet = false
 	pc := proc.Start
 	for pc >= 0 && pc < proc.End && pc < len(m.stmts) {
+		if m.escapeHit() {
+			m.noteStop(pc)
+			return Value{}, errEscape
+		}
 		m.leaveTraps(pc)
 		next, err := m.execLine(pc)
 		next, err = m.trap(pc, next, err)
@@ -54,6 +58,12 @@ func (m *machine) invoke(name string, args []parser.Expr, asFunc bool) (Value, e
 			return v, nil
 		}
 		if err != nil {
+			if errors.Is(err, errEscape) {
+				if !m.paused {
+					m.noteStop(pc)
+				}
+				return Value{}, err
+			}
 			if errors.Is(err, errStop) || errors.Is(err, errEnd) {
 				if errors.Is(err, errStop) {
 					m.noteStop(pc + 1)

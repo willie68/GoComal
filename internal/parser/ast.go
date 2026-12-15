@@ -201,6 +201,11 @@ type TrapStmt struct {
 	After   int
 }
 
+// TrapEscStmt schaltet den Abbruch per Taste ein oder aus.
+type TrapEscStmt struct {
+	On bool
+}
+
 type HandlerStmt struct {
 	After int
 }
@@ -247,6 +252,11 @@ type StopStmt struct {
 }
 
 type EndStmt struct{}
+
+// SeqStmt sind mehrere Anweisungen einer Zeile, getrennt durch ";".
+type SeqStmt struct {
+	Stmts []Stmt
+}
 
 type NumberExpr struct {
 	Int     int64
@@ -303,6 +313,7 @@ func (*WhenStmt) stmt()      {}
 func (*OtherwiseStmt) stmt() {}
 func (*EndCaseStmt) stmt()   {}
 func (*TrapStmt) stmt()      {}
+func (*TrapEscStmt) stmt()   {}
 func (*HandlerStmt) stmt()   {}
 func (*EndTrapStmt) stmt()   {}
 func (*RetryStmt) stmt()     {}
@@ -330,6 +341,7 @@ func (*WriteStmt) stmt()     {}
 func (*RestoreStmt) stmt()   {}
 func (*GotoStmt) stmt()      {}
 func (*LabelStmt) stmt()     {}
+func (*SeqStmt) stmt()       {}
 
 func (*NumberExpr) expr()  {}
 func (*StringExpr) expr()  {}

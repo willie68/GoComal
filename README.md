@@ -19,11 +19,12 @@ go build -o bin/gocomal ./cmd
 ./bin/gocomal
 ```
 
-Nach dem Banner erscheint `READY>`. Eine Datei beim Start wird geladen, die Eingabe bleibt offen. `-run` führt sie aus und beendet den Prozess. Banner und Version erscheinen dabei nur mit `-v`.
+Nach dem Banner erscheint `READY>`. Eine Datei beim Start wird geladen, die Eingabe bleibt offen. `-run` führt sie aus und beendet den Prozess. `-check` prüft Syntax und Struktur (wie `SCAN`) und beendet den Prozess, ohne das Programm auszuführen. Banner und Version erscheinen in beiden Modi nur mit `-v`.
 
 ```bash
 go run ./cmd examples/hello.cml
 go run ./cmd -run examples/hello.cml
+go run ./cmd -check examples/data.cml
 ```
 
 ```
@@ -40,14 +41,14 @@ Tests: `go test ./...`
 ## Was läuft
 
 - REPL mit Programmspeicher: Zeilen 1–9999 ablegen, ersetzen, löschen; Direktmodus ohne Nummer
-- Kommandos: `LOAD`, `SAVE`, `LIST`, `RUN`, `NEW`, `DEL`, `RENUM`, `AUTO`, `SCAN`, `CON`, `EXIT`
-- Ausdrücke, Variablen (`a`, `n#`, `s$`), `PRINT` (inkl. `ZONE`, `TAB`, `PRINT USING`)
+- Kommandos: `LOAD`, `SAVE`, `LIST` (Bereich, Prozedur, Datei), `RUN`, `NEW`, `DEL`, `RENUM`, `AUTO`, `SCAN`, `CON`, `EXIT`
+- Ausdrücke, Variablen (`a`, `n#`, `s$`), `PRINT` (inkl. `ZONE`, `TAB`, `PRINT USING`), mehrere Anweisungen je Zeile mit `;`
 - Steuerung: `IF`/`ELIF`/`ELSE`, `FOR`/`DOWNTO`, `WHILE`, `REPEAT`, `CASE`, `STOP`/`END`
 - `PROC`/`FUNC` mit `REF`, `CLOSED`, `IMPORT`; `DIM`, `INPUT`, `DATA`/`READ`/`RESTORE`, `GOTO`
 - Dateien: `OPEN`/`CLOSE` mit `READ`, `WRITE`, `APPEND`, `RANDOM`, `READ FILE`/`WRITE FILE`, `PRINT FILE`/`INPUT FILE`, `EOF`; Fehlerbehandlung mit `TRAP`/`RETRY`
 - Beispiele unter `examples/`
 
-Noch nicht: `PEEK`/`POKE`/`SYS`, mehrere Anweisungen pro Zeile, binäres Laden/Speichern, Abbruch per Taste. Details in [doc/benutzer.md](doc/benutzer.md) Abschnitt 10.
+`PEEK`, `POKE` und `SYS` melden, dass sie auf dieser Hardwareplattform nicht unterstützt werden. Strg+C bricht `RUN` ab, `CON` setzt fort, `TRAP ESC-` schaltet den Abbruch aus. `SAVE` mit der Endung `.ccml` schreibt das Programm binär; im Speicher bleibt es Text. Details in [doc/benutzer.md](doc/benutzer.md) Abschnitt 10.
 
 Die tokenisierte 6502-Speicherablage (Pages) aus früheren Notizen ist die spätere Zielmaschine, nicht der aktuelle PC-Interpreter.
 

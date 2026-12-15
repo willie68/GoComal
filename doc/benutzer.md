@@ -17,13 +17,14 @@ scripts\start.cmd
 
 `build.cmd` erzeugt `bin\gocomal.exe`. `start.cmd` baut neu und startet das Programm.
 
-Nach dem Banner steht `READY>` und der Cursor ist ein Block. Ab der zweiten Eingabe lautet die Eingabeaufforderung nur noch `>`. Eine leere Eingabe tut nichts. Das Programmende der Eingabe (unter Windows Strg+Z, dann Enter) beendet GoComal genauso wie `EXIT`.
+Nach dem Banner steht `READY>` und der Cursor ist ein Block. Ab der zweiten Eingabe lautet die Eingabeaufforderung nur noch `>`. Eine leere Eingabe tut nichts. Das Programmende der Eingabe (unter Windows Strg+Z, dann Enter) beendet GoComal genauso wie `EXIT`. Strg+C bricht einen laufenden `RUN` ab.
 
-Eine Programmdatei kann beim Start mitgegeben werden. Sie wird geladen, die Eingabe bleibt offen. `-run` lädt die Datei, führt sie aus und beendet den Prozess, sobald das Programm durchgelaufen ist. Banner und Version gibt es in diesem Modus nur mit `-v`. Fehler und die Ausgabe des Programms erscheinen immer.
+Eine Programmdatei kann beim Start mitgegeben werden. Sie wird geladen, die Eingabe bleibt offen. `-run` lädt die Datei, führt sie aus und beendet den Prozess, sobald das Programm durchgelaufen ist. `-check` lädt die Datei, prüft Syntax und Struktur wie `SCAN` und beendet den Prozess, ohne das Programm auszuführen. Bei Erfolg erscheint keine Meldung, der Rückgabewert ist 0. Banner und Version gibt es in beiden Modi nur mit `-v`. Fehler und die Ausgabe des Programms erscheinen immer.
 
 ```
 gocomal examples\hello.cml
 gocomal -run examples\hello.cml
+gocomal -check examples\data.cml
 ```
 
 Fehler erscheinen als `err: …`.
@@ -64,7 +65,7 @@ Der letzte Buchstabe des Namens legt die Art fest.
 | `n#`, `i#` | Ganzzahl | −32768 bis 32767 |
 | `s$`, `name$` | Zeichenkette | 40 Zeichen, danach abgeschnitten |
 
-Namen beginnen mit einem Buchstaben. Danach sind Buchstaben und Ziffern erlaubt.
+Namen beginnen mit einem Buchstaben. Danach sind Buchstaben und Ziffern erlaubt. Ein Apostroph mitten im Namen, wie `set'color`, gehört nicht dazu.
 
 `DIM s$ OF 80` setzt die Höchstlänge. Eine längere Zuweisung wird abgeschnitten. `DIM` ohne Feldgrenzen gilt nur für Zeichenketten. Eine Zeichenkette ohne `DIM` ist auf 40 Zeichen begrenzt.
 
@@ -102,6 +103,14 @@ name$ = "World"
 ```
 
 `:=` ist die Zuweisung. Ein einzelnes `=` an dieser Stelle bedeutet dasselbe. In einem Ausdruck bleibt `=` der Vergleich. `DO`, `THEN` und `OF` dürfen an den Stellen fehlen, an denen sie nur die Zeile lesbarer machen.
+
+Mehrere Anweisungen stehen in einer Zeile und sind durch `;` getrennt.
+
+```
+a:=1; b:=2; PRINT a+b
+```
+
+Das Semikolon in `PRINT` bleibt der Abstand zwischen Werten. Eine weitere Anweisung beginnt, wenn nach `;` eine Zuweisung oder ein Schlüsselwort steht: `PRINT a; b:=1` druckt `a` und weist danach `b` zu. Eine Kurzform von `IF`, `FOR` oder `WHILE` umfasst nur die unmittelbar folgende Anweisung. Was hinter dem nächsten `;` steht, läuft danach und nicht im Rumpf. `FOR i#:=1 TO 3 DO s:=s+1; PRINT s` zählt dreimal und druckt `s` einmal. `ENDIF`, `ELSE`, `PROC` und die übrigen Anweisungen, die einen Block öffnen oder schließen, stehen allein auf der Zeile.
 
 ## 6. Eingebaute Funktionen
 
@@ -261,7 +270,9 @@ Gedruckt wird `a` und danach `STOP`. Die Zeile mit `b` läuft nicht. `CON` setzt
 
 Ohne Fehler läuft der geschützte Teil durch. `HANDLER` wird dann übersprungen, es geht hinter `ENDTRAP` weiter. Tritt ein Fehler auf und es gibt keinen `HANDLER`, wird der Fehler geschluckt und es geht ebenfalls hinter `ENDTRAP` weiter. Mit `HANDLER` springt der Lauf in den Handler. `ERRTEXT$` ist der Fehlertext, `ERRLINE` die Zeilennummer.
 
-`RETRY` gibt es nur im Handler. Es setzt den geschützten Teil noch einmal an den Anfang. Ein Fehler im Handler selbst läuft nach außen, ein umgebendes `TRAP` kann ihn fangen. `STOP`, `END`, `RETURN` und `GOTO` sind keine Fehler und werden nicht gefangen.
+`RETRY` gibt es nur im Handler. Es setzt den geschützten Teil noch einmal an den Anfang. Ein Fehler im Handler selbst läuft nach außen, ein umgebendes `TRAP` kann ihn fangen. `STOP`, `END`, `RETURN`, `GOTO` und der Abbruch per Taste sind keine Fehler und werden nicht gefangen.
+
+`TRAP ESC-` schaltet den Abbruch per Strg+C aus, `TRAP ESC+` wieder ein. Voreinstellung ist eingeschaltet, und jeder `RUN` beginnt wieder eingeschaltet. Bei ausgeschaltetem Abbruch wird Strg+C ignoriert.
 
 ```
 TRAP
@@ -463,15 +474,15 @@ PRINT "yes"
 | Kommando | Wirkung |
 | --- | --- |
 | `RUN` | Prüft die Struktur und führt das Programm ab der kleinsten Zeilennummer aus. |
-| `LIST` | Zeigt das Programm oder einen Zeilenbereich, eingerückt und mit großen Schlüsselwörtern. |
+| `LIST` | Zeigt das Programm, einen Zeilenbereich oder eine `PROC`/`FUNC`. Ein Dateiname schreibt das Listing in eine Datei. |
 | `AUTO` | Vergibt beim Eingeben fortlaufende Zeilennummern. |
 | `NEW` | Löscht das Programm. |
-| `LOAD` | Ersetzt das Programm durch eine Textdatei. Der Lauf startet erst mit `RUN`. |
-| `SAVE` | Schreibt das Programm so, wie `LIST` es zeigt. |
+| `LOAD` | Ersetzt das Programm durch eine Datei. Der Lauf startet erst mit `RUN`. |
+| `SAVE` | Schreibt das Programm. `.cml` ist Text wie `LIST`, `.ccml` ist binär. |
 | `DEL` | Löscht einen Zeilenbereich. |
 | `RENUM` | Nummeriert neu. |
 | `SCAN` | Prüft die Struktur, ohne das Programm auszuführen. |
-| `CON` | Setzt nach `STOP` oder einem nicht abgefangenen Fehler fort. |
+| `CON` | Setzt nach `STOP`, Strg+C oder einem nicht abgefangenen Fehler fort. |
 | `EXIT` | Beendet GoComal. |
 
 `LOAD` und `SAVE` nehmen den Dateinamen in Anführungszeichen oder als Pfad. Eine Gerätenummer wie auf dem C64 wird ignoriert.
@@ -481,17 +492,22 @@ PRINT "yes"
 > LOAD examples/hello.cml
 > LOAD "examples/hello.cml", 8
 > SAVE examples/hello.cml
+> SAVE examples/hello.ccml
 ```
 
-Der Pfad gilt relativ zum Arbeitsverzeichnis. Schlägt das Lesen oder die Syntax einer Zeile fehl, bleibt das bisherige Programm stehen.
+`.cml` und jede andere Endung sind Text, so wie `LIST` ihn zeigt. `.ccml` (compiled COMAL) ist eine binäre Datei mit denselben Quellzeilen. Nach `LOAD` liegt das Programm wieder als Text im Speicher. Kommentare und die eingegebene Schreibweise bleiben in der `.ccml`-Datei erhalten. Der Pfad gilt relativ zum Arbeitsverzeichnis. Schlägt das Lesen oder die Syntax einer Zeile fehl, bleibt das bisherige Programm stehen.
 
-`LIST` ohne Bereich zeigt das ganze Programm. Der Bereich hat dieselbe Form wie bei `DEL`. Fehlen in dem Bereich Zeilen, bleibt die Ausgabe leer. Die Einrückung ist die des ganzen Programms, auch wenn `FOR` oder `PROC` vor dem Bereich stehen.
+`LIST` ohne Bereich zeigt das ganze Programm. Der Bereich hat dieselbe Form wie bei `DEL`. Fehlen in dem Bereich Zeilen, bleibt die Ausgabe leer. `LIST name` zeigt die `PROC` oder `FUNC` dieses Namens, einschließlich verschachtelter Routinen, bis zum passenden `ENDPROC` oder `ENDFUNC`. Ein Dateiname in Anführungszeichen schreibt die Ausgabe in eine Datei, im selben Text wie `SAVE`. Die Einrückung ist die des ganzen Programms, auch wenn `FOR` oder `PROC` vor dem Bereich stehen.
 
 ```
 > LIST 20
 > LIST -30
 > LIST 40-
 > LIST 10-50
+> LIST "liste.txt"
+> LIST 10-50,"liste.txt"
+> LIST greet
+> LIST square,"square.cml"
 ```
 
 `AUTO` schaltet auf die Eingabe von Programmzeilen um. Die nächste Zeilennummer steht als Prompt. `AUTO` beginnt bei 10 und zählt in Zehnerschritten. `AUTO 100` setzt den Start, `AUTO 100,5` Start und Schritt, `AUTO ,20` nur den Schritt. Eine Eingabe ohne eigene Nummer bekommt die angebotene Nummer. Eine Eingabe mit eigener Nummer ändert eine andere Zeile und lässt die Folge stehen, außer sie trifft genau die angebotene Nummer. Eine leere Eingabe beendet `AUTO`. Eine fehlerhafte Zeile behält ihre Nummer, damit sie wiederholt werden kann. Passt die nächste Nummer nicht mehr in 1 bis 9999, endet `AUTO` nach der letzten gültigen Zeile. Kommandos wie `LIST` oder `RUN` sind in diesem Modus Programmzeilen. Dafür zuerst die leere Eingabe.
@@ -517,7 +533,7 @@ Der Pfad gilt relativ zum Arbeitsverzeichnis. Schlägt das Lesen oder die Syntax
 
 `RENUM` ohne Angaben beginnt bei 10 und zählt in Zehnerschritten. `RENUM 100` setzt den Start, `RENUM 100,5` Start und Schritt, `RENUM ,20` nur den Schritt. Start und Schritt sind mindestens 1. Passt eine neue Nummer nicht mehr in 1 bis 9999, bleibt die alte Nummerierung. Marken sind Namen, `RENUM` schreibt sie nicht um.
 
-`CON` gilt nur im Direktmodus. Nach `STOP` geht es in der nächsten Zeile weiter, nach einem nicht abgefangenen Fehler noch einmal in der fehlerhaften Zeile. Zuweisungen im Direktmodus bleiben erhalten und ändern das unterbrochene Programm mit. `RUN` beginnt immer vorn. Eine Änderung am Programmtext (`LOAD`, `NEW`, eine neue oder gelöschte Zeile, `DEL`, `RENUM`) verwirft die Fortsetzung. `CON` meldet dann, dass kein Programm unterbrochen ist.
+`CON` gilt nur im Direktmodus. Nach `STOP` geht es in der nächsten Zeile weiter, nach Strg+C noch einmal in der unterbrochenen Zeile, nach einem nicht abgefangenen Fehler noch einmal in der fehlerhaften Zeile. Der Abbruch schreibt `STOP`. Zuweisungen im Direktmodus bleiben erhalten und ändern das unterbrochene Programm mit. `RUN` beginnt immer vorn und schaltet den Tastenabbruch wieder ein. Eine Änderung am Programmtext (`LOAD`, `NEW`, eine neue oder gelöschte Zeile, `DEL`, `RENUM`) verwirft die Fortsetzung. `CON` meldet dann, dass kein Programm unterbrochen ist.
 
 Steht `STOP` in einer Prozedur, läuft `CON` in dieser Prozedur weiter. Endet sie, geht es in der Zeile nach dem Aufruf weiter. Steht `STOP` in einer Funktion, die mitten in einem Ausdruck aufgerufen wurde, gilt dasselbe: nach dem Ende der Funktion kommt die Zeile nach dem Aufruf, der Ausdruck wird nicht an der alten Stelle weitergerechnet.
 
@@ -549,11 +565,8 @@ Hello, World
 | `examples/trap.cml` | `TRAP`, `RETRY`, `CON` nach `STOP` |
 | `examples/file.cml` | `OPEN`, `WRITE FILE`, `READ FILE`, `EOF` |
 | `examples/files.cml` | `APPEND`, `PRINT FILE`, `INPUT FILE`, `RANDOM` |
+| `examples/multi.cml` | Mehrere Anweisungen in einer Zeile |
 
 ## 10. Noch nicht umgesetzt
 
-Diese Wörter kann der Tokenizer schon erkennen. Als Anweisung meldet GoComal, dass sie noch nicht unterstützt werden:
-
-`PEEK`, `POKE`, `SYS`.
-
-Ebenfalls später: mehrere Anweisungen in einer Zeile, binäres Laden und Speichern. `LIST` in eine Datei und `LIST` einer einzelnen Prozedur gibt es nicht. `TRAP ESC` und `CON` nach Abbruch durch die Taste gibt es nicht.
+`PEEK`, `POKE` und `SYS` spricht der Tokenizer. Auf dem PC meldet GoComal, dass der Befehl auf dieser Hardwareplattform nicht unterstützt wird, ob als Anweisung oder im Ausdruck.

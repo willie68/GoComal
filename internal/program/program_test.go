@@ -82,6 +82,30 @@ func TestDeleteRangeAndRenumber(t *testing.T) {
 	assert.Equal(t, "100 PRINT 1\n110 PRINT 4", p.List())
 }
 
+func TestBinaryRoundTrip(t *testing.T) {
+	lines := []Line{
+		{Number: 10, Source: `10 print "a" // hi`},
+		{Number: 20, Source: "20 name$=\"World\""},
+	}
+	b, err := EncodeBinary(lines)
+	require.NoError(t, err)
+	got, err := DecodeBinary(b)
+	require.NoError(t, err)
+	assert.Equal(t, lines, got)
+
+	_, err = DecodeBinary([]byte("TEXT"))
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "keine ccml-Datei")
+
+	bad := append([]byte{}, b[:len(b)-1]...)
+	_, err = DecodeBinary(bad)
+	require.Error(t, err)
+
+	assert.True(t, IsBinaryPath("prog.ccml"))
+	assert.True(t, IsBinaryPath("PROG.CCML"))
+	assert.False(t, IsBinaryPath("prog.cml"))
+}
+
 func TestParseFile(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "p.cml")

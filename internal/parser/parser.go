@@ -8,13 +8,13 @@ import (
 	"github.com/willie68/gocomal/internal/tokenizer"
 )
 
-// Parse liest eine Anweisung. Keine Token ergeben nil.
+// Parse liest eine Anweisung oder mehrere, die durch ";" getrennt sind. Keine Token ergeben nil.
 func Parse(tokens []tokenizer.Token) (Stmt, error) {
 	p := &parser{tok: tokens}
 	if p.peek().Kind == tokenizer.EOF {
 		return nil, nil
 	}
-	st, err := p.statement()
+	st, err := p.sequence()
 	if err != nil {
 		return nil, err
 	}
@@ -22,6 +22,56 @@ func Parse(tokens []tokenizer.Token) (Stmt, error) {
 		return nil, p.unexpected()
 	}
 	return st, nil
+}
+
+// sequence liest Anweisungen, die durch ";" getrennt sind. Eine einzelne Anweisung bleibt ohne Hülle.
+func (p *parser) sequence() (Stmt, error) {
+	var stmts []Stmt
+	for {
+		st, err := p.statement()
+		if err != nil {
+			return nil, err
+		}
+		stmts = append(stmts, st)
+		if p.peek().Kind != tokenizer.Semi {
+			break
+		}
+		p.advance()
+		if p.peek().Kind == tokenizer.EOF {
+			return nil, fmt.Errorf("Anweisung erwartet")
+		}
+	}
+	if len(stmts) == 1 {
+		return stmts[0], nil
+	}
+	for _, st := range stmts {
+		if standsAlone(st) {
+			return nil, fmt.Errorf("Strukturanweisung muss allein auf der Zeile stehen")
+		}
+	}
+	return &SeqStmt{Stmts: stmts}, nil
+}
+
+// standsAlone gilt für Anweisungen, die einen Block öffnen oder schließen.
+// Die Kurzform von IF, FOR und WHILE (Rumpf in derselben Anweisung) darf in einer Folge stehen.
+func standsAlone(st Stmt) bool {
+	switch s := st.(type) {
+	case *IfStmt:
+		return s.Body == nil
+	case *ForStmt:
+		return s.Body == nil
+	case *WhileStmt:
+		return s.Body == nil
+	case *ElifStmt, *ElseStmt, *EndIfStmt,
+		*CaseStmt, *WhenStmt, *OtherwiseStmt, *EndCaseStmt,
+		*TrapStmt, *HandlerStmt, *EndTrapStmt,
+		*EndForStmt, *EndWhileStmt,
+		*RepeatStmt, *UntilStmt,
+		*ProcStmt, *EndProcStmt:
+		return true
+	default:
+		return false
+	}
 }
 
 type parser struct {
@@ -76,8 +126,7 @@ func (p *parser) statement() (Stmt, error) {
 		p.advance()
 		return &EndCaseStmt{}, nil
 	case tokenizer.Trap:
-		p.advance()
-		return &TrapStmt{Handler: -1, After: -1}, nil
+		return p.trapHead()
 	case tokenizer.Handler:
 		p.advance()
 		return &HandlerStmt{After: -1}, nil
@@ -141,11 +190,27 @@ func (p *parser) statement() (Stmt, error) {
 	case tokenizer.Ident:
 		return p.nameStmt()
 	default:
+		if name, ok := hardwareOnly(p.peek().Kind); ok {
+			return nil, hardwareError(name)
+		}
 		if _, ok := keywordText(p.peek().Kind); ok {
 			return nil, fmt.Errorf("%s wird noch nicht unterstützt", p.peek().Text)
 		}
 		return nil, p.unexpected()
 	}
+}
+
+func hardwareOnly(k tokenizer.Kind) (string, bool) {
+	switch k {
+	case tokenizer.Peek, tokenizer.Poke, tokenizer.Sys:
+		return k.String(), true
+	default:
+		return "", false
+	}
+}
+
+func hardwareError(name string) error {
+	return fmt.Errorf("%s wird auf dieser Hardwareplattform nicht unterstützt", name)
 }
 
 func keywordText(k tokenizer.Kind) (string, bool) {
@@ -387,7 +452,7 @@ func (p *parser) endProcStmt(isFunc bool) (Stmt, error) {
 func (p *parser) returnStmt() (Stmt, error) {
 	p.advance()
 	st := &ReturnStmt{}
-	if p.peek().Kind != tokenizer.EOF {
+	if p.more() {
 		e, err := p.expr()
 		if err != nil {
 			return nil, err
@@ -759,6 +824,9 @@ func (p *parser) printStmt() (Stmt, error) {
 		}
 		return st, nil
 	}
+	if p.peek().Kind == tokenizer.Semi && p.semiStartsStatement() {
+		return st, nil
+	}
 	if p.peek().Kind == tokenizer.Semi || p.peek().Kind == tokenizer.Comma {
 		return nil, p.unexpected()
 	}
@@ -770,7 +838,7 @@ func (p *parser) printStmt() (Stmt, error) {
 		st.Exprs = append(st.Exprs, e)
 		st.Tabs = append(st.Tabs, tab)
 		sep := tokenizer.Kind(0)
-		if p.peek().Kind == tokenizer.Semi || p.peek().Kind == tokenizer.Comma {
+		if p.peek().Kind == tokenizer.Comma || (p.peek().Kind == tokenizer.Semi && !p.semiStartsStatement()) {
 			sep = p.advance().Kind
 		}
 		st.Seps = append(st.Seps, sep)
@@ -783,6 +851,65 @@ func (p *parser) printStmt() (Stmt, error) {
 		}
 	}
 	return st, nil
+}
+
+// semiStartsStatement erkennt, ob ";" eine weitere Anweisung einleitet
+// und nicht zum PRINT-Abstand gehört.
+func (p *parser) semiStartsStatement() bool {
+	i := p.pos + 1
+	if i >= len(p.tok) {
+		return false
+	}
+	if p.tok[i].Kind == tokenizer.Ident {
+		return identStartsStatement(p.tok, i)
+	}
+	return !canStartPrintItem(p.tok[i].Kind)
+}
+
+func identStartsStatement(toks []tokenizer.Token, i int) bool {
+	i++
+	if i < len(toks) && toks[i].Kind == tokenizer.LParen {
+		i = skipParens(toks, i)
+		if i < len(toks) && toks[i].Kind == tokenizer.LParen {
+			i = skipParens(toks, i)
+		}
+		return i < len(toks) && toks[i].Kind == tokenizer.Assign
+	}
+	if i >= len(toks) {
+		return false
+	}
+	return toks[i].Kind == tokenizer.Assign || toks[i].Kind == tokenizer.Colon
+}
+
+func skipParens(toks []tokenizer.Token, i int) int {
+	depth := 0
+	for ; i < len(toks); i++ {
+		switch toks[i].Kind {
+		case tokenizer.LParen:
+			depth++
+		case tokenizer.RParen:
+			depth--
+			if depth == 0 {
+				return i + 1
+			}
+		}
+	}
+	return i
+}
+
+func canStartPrintItem(k tokenizer.Kind) bool {
+	switch k {
+	case tokenizer.Num, tokenizer.Str, tokenizer.Ident, tokenizer.LParen,
+		tokenizer.Plus, tokenizer.Minus, tokenizer.Not, tokenizer.True, tokenizer.False,
+		tokenizer.Eod, tokenizer.Tab,
+		tokenizer.Abs, tokenizer.Atn, tokenizer.Chr, tokenizer.Cos, tokenizer.Exp,
+		tokenizer.IntKw, tokenizer.Len, tokenizer.Log, tokenizer.Ord, tokenizer.Rnd,
+		tokenizer.Sgn, tokenizer.Sin, tokenizer.Sqr, tokenizer.StrFunc, tokenizer.Tan,
+		tokenizer.Val, tokenizer.ErrText, tokenizer.ErrLine, tokenizer.EofKw:
+		return true
+	default:
+		return false
+	}
 }
 
 func (p *parser) printItem() (Expr, bool, error) {
@@ -967,6 +1094,24 @@ func (p *parser) whileStmt() (Stmt, error) {
 	return st, nil
 }
 
+func (p *parser) trapHead() (Stmt, error) {
+	p.advance()
+	if p.peek().Kind != tokenizer.Esc {
+		return &TrapStmt{Handler: -1, After: -1}, nil
+	}
+	p.advance()
+	switch p.peek().Kind {
+	case tokenizer.Plus:
+		p.advance()
+		return &TrapEscStmt{On: true}, nil
+	case tokenizer.Minus:
+		p.advance()
+		return &TrapEscStmt{On: false}, nil
+	default:
+		return nil, fmt.Errorf("+ oder - erwartet")
+	}
+}
+
 func (p *parser) untilStmt() (Stmt, error) {
 	p.advance()
 	cond, err := p.expr()
@@ -979,7 +1124,7 @@ func (p *parser) untilStmt() (Stmt, error) {
 func (p *parser) stopStmt() (Stmt, error) {
 	p.advance()
 	st := &StopStmt{}
-	if p.peek().Kind != tokenizer.EOF {
+	if p.more() {
 		e, err := p.expr()
 		if err != nil {
 			return nil, err
@@ -987,6 +1132,13 @@ func (p *parser) stopStmt() (Stmt, error) {
 		st.Expr = e
 	}
 	return st, nil
+}
+
+// more ist wahr, wenn in dieser Anweisung noch ein Ausdruck folgen kann.
+// ";" trennt die nächste Anweisung und gehört nicht mehr dazu.
+func (p *parser) more() bool {
+	k := p.peek().Kind
+	return k != tokenizer.EOF && k != tokenizer.Semi
 }
 
 func (p *parser) expr() (Expr, error) {
@@ -1121,6 +1273,9 @@ func (p *parser) primary() (Expr, error) {
 		p.advance()
 		return e, nil
 	default:
+		if name, ok := hardwareOnly(t.Kind); ok {
+			return nil, hardwareError(name)
+		}
 		if _, ok := keywordText(t.Kind); ok {
 			return nil, fmt.Errorf("%s wird noch nicht unterstützt", t.Text)
 		}

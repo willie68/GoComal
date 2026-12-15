@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -29,6 +30,59 @@ func mustRun(t *testing.T, src, want string) {
 	got, err := runSrc(t, src)
 	require.NoError(t, err)
 	assert.Equal(t, want, got)
+}
+
+func TestSeveralStatements(t *testing.T) {
+	mustRun(t, "10 a:=1; b:=2; PRINT a+b\n", "3\n")
+	mustRun(t, "10 PRINT \"A\";\"B\"; c:=7\n20 PRINT c\n", "A B\n7\n")
+	mustRun(t, "10 a:=1\n20 IF a=1 THEN PRINT \"yes\"; b:=0\n30 PRINT b\n", "yes\n0\n")
+	mustRun(t, "10 s:=0\n20 FOR i#:=1 TO 3 DO s:=s+1; PRINT s\n", "3\n")
+	mustRun(t, "10 GOTO there; PRINT \"no\"\n20 there:\n30 PRINT \"yes\"\n", "yes\n")
+	mustRun(t, "10 STOP; PRINT \"no\"\n", "STOP\n")
+	mustRun(t, "10 FUNC f(n)\n20 RETURN n; a:=1\n30 ENDFUNC\n40 PRINT f(2)\n", "2\n")
+
+	_, err := runSrc(t, "10 PRINT 1; ENDIF\n")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "allein")
+}
+
+type escapeWriter struct {
+	buf   bytes.Buffer
+	mark  string
+	fired bool
+}
+
+func (w *escapeWriter) Write(p []byte) (int, error) {
+	n, err := w.buf.Write(p)
+	if !w.fired && strings.Contains(w.buf.String(), w.mark) {
+		w.fired = true
+		atomic.StoreInt32(&escapeReq, 1)
+	}
+	return n, err
+}
+
+func TestEscapeAndContinue(t *testing.T) {
+	mustRun(t, "10 TRAP ESC-\n20 PRINT 1\n", "1\n")
+	mustRun(t, "10 TRAP ESC+\n20 PRINT 2\n", "2\n")
+
+	lines, err := program.ParseSource("10 PRINT \"a\"\n20 PRINT \"b\"\n30 PRINT \"c\"\n")
+	require.NoError(t, err)
+	p := program.New()
+	p.SetLines(lines)
+	env := NewEnv()
+	w := &escapeWriter{mark: "a\n"}
+	require.NoError(t, RunInput(p, env, w, nil))
+	assert.Equal(t, "a\nSTOP\n", w.buf.String())
+	require.NoError(t, Continue(env, w, nil))
+	assert.Equal(t, "a\nSTOP\nb\nc\n", w.buf.String())
+
+	lines, err = program.ParseSource("10 TRAP ESC-\n20 PRINT \"a\"\n30 PRINT \"b\"\n")
+	require.NoError(t, err)
+	p = program.New()
+	p.SetLines(lines)
+	w = &escapeWriter{mark: "a\n"}
+	require.NoError(t, Run(p, NewEnv(), w))
+	assert.Equal(t, "a\nb\n", w.buf.String())
 }
 
 func TestExpressions(t *testing.T) {
@@ -255,6 +309,7 @@ func TestExampleFiles(t *testing.T) {
 		{"case.cml", "1: one\n2: at most 2\n3: none of these\n4: none of these\n5: none of these\n6: six or seven\n7: six or seven\n8: none of these\n9: none of these\n10: greater than 9\n"},
 		{"output.cml", "A    B    C\nABC\nA B\n    *\nTOTAL $ 25.60\n-3\n##\n"},
 		{"trap.cml", "Error in 40: Division durch 0\n1\ndone\nSTOP\n"},
+		{"multi.cml", "3\nA B\n7\nyes\n0\n3\n"},
 	}
 	for _, c := range cases {
 		lines, err := program.ParseFile("../../examples/" + c.file)

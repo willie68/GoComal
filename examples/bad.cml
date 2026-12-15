@@ -1,0 +1,3 @@
+0010 // absichtlich ungültig für: gocomal -check examples/bad.cml
+0020 PRINT "ok"
+0030 THIS DOES NOT WORK

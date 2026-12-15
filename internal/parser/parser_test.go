@@ -192,15 +192,84 @@ func TestParseFiles(t *testing.T) {
 }
 
 func TestParseErrors(t *testing.T) {
-	toks, err := tokenizer.Tokenize("PEEK 1")
-	require.NoError(t, err)
-	_, err = Parse(toks)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "noch nicht unterstützt")
+	for _, src := range []string{"PEEK(1)", "POKE 1,2", "SYS 1", `PRINT PEEK(1)`} {
+		toks, err := tokenizer.Tokenize(src)
+		require.NoError(t, err)
+		_, err = Parse(toks)
+		require.Error(t, err, src)
+		assert.Contains(t, err.Error(), "Hardwareplattform", src)
+	}
 
-	toks, err = tokenizer.Tokenize("PRINT 1 2")
+	toks, err := tokenizer.Tokenize("PRINT 1 2")
 	require.NoError(t, err)
 	_, err = Parse(toks)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "unerwartet")
+
+	st := parse(t, "TRAP ESC-")
+	esc, ok := st.(*TrapEscStmt)
+	require.True(t, ok)
+	assert.False(t, esc.On)
+	st = parse(t, "TRAP ESC+")
+	esc, ok = st.(*TrapEscStmt)
+	require.True(t, ok)
+	assert.True(t, esc.On)
+	st = parse(t, "TRAP")
+	_, ok = st.(*TrapStmt)
+	require.True(t, ok)
+
+	toks, err = tokenizer.Tokenize("TRAP ESC")
+	require.NoError(t, err)
+	_, err = Parse(toks)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "+ oder -")
+
+	toks, err = tokenizer.Tokenize("PRINT 1; ENDIF")
+	require.NoError(t, err)
+	_, err = Parse(toks)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "allein")
+}
+
+func TestParseSequence(t *testing.T) {
+	st := parse(t, `PRINT "a";1`)
+	pr, ok := st.(*PrintStmt)
+	require.True(t, ok)
+	assert.Len(t, pr.Exprs, 2)
+
+	st = parse(t, "a:=1; b:=2; PRINT a")
+	seq, ok := st.(*SeqStmt)
+	require.True(t, ok)
+	require.Len(t, seq.Stmts, 3)
+	_, ok = seq.Stmts[0].(*AssignStmt)
+	require.True(t, ok)
+	_, ok = seq.Stmts[2].(*PrintStmt)
+	require.True(t, ok)
+
+	st = parse(t, "PRINT a; b:=1")
+	seq, ok = st.(*SeqStmt)
+	require.True(t, ok)
+	require.Len(t, seq.Stmts, 2)
+	pr, ok = seq.Stmts[0].(*PrintStmt)
+	require.True(t, ok)
+	assert.Len(t, pr.Exprs, 1)
+	assert.False(t, pr.Trail)
+
+	st = parse(t, "IF a THEN PRINT a; b:=1")
+	seq, ok = st.(*SeqStmt)
+	require.True(t, ok)
+	ifs, ok := seq.Stmts[0].(*IfStmt)
+	require.True(t, ok)
+	_, ok = ifs.Body.(*PrintStmt)
+	require.True(t, ok)
+	_, ok = seq.Stmts[1].(*AssignStmt)
+	require.True(t, ok)
+
+	st = parse(t, "FOR i#:=1 TO 3 DO s:=s+1; PRINT s")
+	seq, ok = st.(*SeqStmt)
+	require.True(t, ok)
+	fs, ok := seq.Stmts[0].(*ForStmt)
+	require.True(t, ok)
+	_, ok = fs.Body.(*AssignStmt)
+	require.True(t, ok)
 }

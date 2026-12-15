@@ -44,6 +44,7 @@ type continuation struct {
 	col     int
 	errText string
 	errLine int
+	escOn   bool
 }
 
 // DropCont verwirft eine Unterbrechung. Programmänderungen machen CON unmöglich.
@@ -87,7 +88,15 @@ func (m *machine) leaveTraps(pc int) {
 }
 
 func (m *machine) run(pc int) error {
+	disarm := armEscape()
+	defer disarm()
+	clearEscape()
 	for pc >= 0 && pc < len(m.stmts) {
+		if m.escapeHit() {
+			m.noteStop(pc)
+			m.saveCont()
+			return nil
+		}
 		m.leaveTraps(pc)
 		next, err := m.execLine(pc)
 		next, err = m.trap(pc, next, err)
@@ -99,6 +108,13 @@ func (m *machine) run(pc int) error {
 			continue
 		}
 		if err != nil {
+			if errors.Is(err, errEscape) {
+				if !m.paused {
+					m.noteStop(pc)
+				}
+				m.saveCont()
+				return nil
+			}
 			if errors.Is(err, errStop) {
 				m.noteStop(pc + 1)
 				m.saveCont()
@@ -126,7 +142,7 @@ func (m *machine) run(pc int) error {
 }
 
 func (m *machine) trap(pc, next int, err error) (int, error) {
-	if err == nil || errors.Is(err, errStop) || errors.Is(err, errEnd) || errors.Is(err, errReturn) {
+	if err == nil || errors.Is(err, errStop) || errors.Is(err, errEnd) || errors.Is(err, errReturn) || errors.Is(err, errEscape) {
 		return next, err
 	}
 	var gs *gotoSignal
@@ -220,6 +236,7 @@ func (m *machine) saveCont() {
 		col:     m.col,
 		errText: m.errText,
 		errLine: m.errLine,
+		escOn:   m.escOn,
 	}
 	if m.proc != nil {
 		p := *m.proc
@@ -243,7 +260,7 @@ func Continue(env *Env, out io.Writer, in io.Reader) error {
 		lines: c.lines, stmts: c.stmts, procs: c.procs, data: c.data, dataPos: c.dataPos,
 		env: c.env, fors: c.fors, cases: c.cases, traps: c.traps, calls: c.calls,
 		proc: c.proc, jump: c.jump, col: c.col, errText: c.errText, errLine: c.errLine,
-		out: out, in: in,
+		escOn: c.escOn, out: out, in: in,
 	}
 	return m.run(c.pc)
 }

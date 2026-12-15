@@ -60,6 +60,7 @@ const (
 	EndProc
 	EndWhile
 	EndTrap
+	Esc
 	Eod
 	ErrLine
 	ErrText
@@ -187,7 +188,7 @@ func init() {
 		{Case, "CASE"}, {Chr, "CHR$"}, {Close, "CLOSE"}, {Closed, "CLOSED"}, {Con, "CON"}, {Cos, "COS"},
 		{Data, "DATA"}, {Del, "DEL"}, {Dim, "DIM"}, {Div, "DIV"}, {Do, "DO"}, {Downto, "DOWNTO"},
 		{Elif, "ELIF"}, {Else, "ELSE"}, {End, "END"}, {EndCase, "ENDCASE"}, {EndFor, "ENDFOR"},
-		{EndFunc, "ENDFUNC"}, {EndIf, "ENDIF"}, {EndProc, "ENDPROC"}, {EndWhile, "ENDWHILE"}, {EndTrap, "ENDTRAP"},
+		{EndFunc, "ENDFUNC"}, {EndIf, "ENDIF"}, {EndProc, "ENDPROC"}, {EndWhile, "ENDWHILE"}, {EndTrap, "ENDTRAP"}, {Esc, "ESC"},
 		{Eod, "EOD"}, {EofKw, "EOF"}, {ErrLine, "ERRLINE"}, {ErrText, "ERRTEXT$"},
 		{Exec, "EXEC"}, {Exit, "EXIT"}, {Exp, "EXP"},
 		{False, "FALSE"}, {File, "FILE"}, {For, "FOR"}, {Func, "FUNC"}, {Goto, "GOTO"}, {Handler, "HANDLER"},

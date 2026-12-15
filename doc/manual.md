@@ -17,13 +17,14 @@ scripts\start.cmd
 
 `build.cmd` produces `bin\gocomal.exe`. `start.cmd` rebuilds and starts the program.
 
-After the banner the prompt is `READY>` and the cursor is a block. From the second input onward the prompt is `>`. An empty input does nothing. End of input (on Windows Ctrl+Z, then Enter) leaves GoComal the same way `EXIT` does.
+After the banner the prompt is `READY>` and the cursor is a block. From the second input onward the prompt is `>`. An empty input does nothing. End of input (on Windows Ctrl+Z, then Enter) leaves GoComal the same way `EXIT` does. Ctrl+C interrupts a running `RUN`.
 
-A program file may be given on the command line. It is loaded and the prompt stays open. `-run` loads the file, runs it, and leaves the process once the program has finished. In that mode the banner and version are printed only with `-v`. Errors and the program's own output are always printed.
+A program file may be given on the command line. It is loaded and the prompt stays open. `-run` loads the file, runs it, and leaves the process once the program has finished. `-check` loads the file, checks syntax and structure the same way `SCAN` does, and leaves the process without running the program. Success prints nothing and returns 0. In both modes the banner and version are printed only with `-v`. Errors and the program's own output are always printed.
 
 ```
 gocomal examples\hello.cml
 gocomal -run examples\hello.cml
+gocomal -check examples\data.cml
 ```
 
 Errors are printed as `err: …`.
@@ -64,7 +65,7 @@ The last character of the name sets the type.
 | `n#`, `i#` | integer | −32768 to 32767 |
 | `s$`, `name$` | string | 40 characters, then cut off |
 
-A name starts with a letter. After that, letters and digits are allowed.
+A name starts with a letter. After that, letters and digits are allowed. An apostrophe inside a name, as in `set'color`, is not part of a name.
 
 `DIM s$ OF 80` sets the maximum length. A longer assignment is cut off. `DIM` without array bounds applies only to strings. A string without `DIM` is limited to 40 characters.
 
@@ -102,6 +103,14 @@ name$ = "World"
 ```
 
 `:=` is assignment. A single `=` in that place means the same. Inside an expression `=` stays a comparison. `DO`, `THEN`, and `OF` may be left out where they only make the line easier to read.
+
+Several statements may share a line. `;` separates them.
+
+```
+a:=1; b:=2; PRINT a+b
+```
+
+Inside `PRINT` the semicolon still separates values. A further statement starts when `;` is followed by an assignment or a keyword: `PRINT a; b:=1` prints `a` and then assigns `b`. A one-line `IF`, `FOR`, or `WHILE` includes only the immediately following statement. Anything after the next `;` runs afterwards, outside the body. `FOR i#:=1 TO 3 DO s:=s+1; PRINT s` counts three times and prints `s` once. `ENDIF`, `ELSE`, `PROC`, and the other statements that open or close a block stand alone on the line.
 
 ## 6. Built-in functions
 
@@ -261,7 +270,9 @@ The program prints `a` and then `STOP`. The line with `b` does not run. `CON` co
 
 With no error the protected part runs through. `HANDLER` is then skipped and execution continues after `ENDTRAP`. If an error occurs and there is no `HANDLER`, the error is swallowed and execution also continues after `ENDTRAP`. With a `HANDLER` the run jumps into the handler. `ERRTEXT$` is the error text, `ERRLINE` the line number.
 
-`RETRY` exists only in the handler. It starts the protected part again from the beginning. An error inside the handler itself propagates outward, where an enclosing `TRAP` can catch it. `STOP`, `END`, `RETURN`, and `GOTO` are not errors and are not caught.
+`RETRY` exists only in the handler. It starts the protected part again from the beginning. An error inside the handler itself propagates outward, where an enclosing `TRAP` can catch it. `STOP`, `END`, `RETURN`, `GOTO`, and a key interrupt are not errors and are not caught.
+
+`TRAP ESC-` turns the Ctrl+C interrupt off, and `TRAP ESC+` turns it on again. It starts on, and every `RUN` starts on again. While it is off, Ctrl+C is ignored.
 
 ```
 TRAP
@@ -463,15 +474,15 @@ PRINT "yes"
 | Command | Effect |
 | --- | --- |
 | `RUN` | Checks the structure and runs the program from the smallest line number. |
-| `LIST` | Shows the program, or a line range, indented and with keywords in upper case. |
+| `LIST` | Shows the program, a line range, or one `PROC`/`FUNC`. A file name writes the listing to a file. |
 | `AUTO` | Supplies line numbers while lines are typed. |
 | `NEW` | Clears the program. |
-| `LOAD` | Replaces the program with a text file. The run starts only with `RUN`. |
-| `SAVE` | Writes the program the way `LIST` shows it. |
+| `LOAD` | Replaces the program with a file. The run starts only with `RUN`. |
+| `SAVE` | Writes the program. `.cml` is text as `LIST` shows it, `.ccml` is binary. |
 | `DEL` | Deletes a line range. |
 | `RENUM` | Renumbers the lines. |
 | `SCAN` | Checks the structure without running the program. |
-| `CON` | Continues after `STOP` or an error that was not caught. |
+| `CON` | Continues after `STOP`, Ctrl+C, or an error that was not caught. |
 | `EXIT` | Leaves GoComal. |
 
 `LOAD` and `SAVE` take the file name in quotes or as a path. A device number as on the C64 is ignored.
@@ -481,17 +492,22 @@ PRINT "yes"
 > LOAD examples/hello.cml
 > LOAD "examples/hello.cml", 8
 > SAVE examples/hello.cml
+> SAVE examples/hello.ccml
 ```
 
-The path is relative to the working directory. If reading fails, or a line has a syntax error, the program already in memory stays.
+`.cml` and any other extension are text, the way `LIST` shows it. `.ccml` (compiled COMAL) is a binary file of the same source lines. After `LOAD` the program is text in memory again. Comments and the spelling that was entered stay in the `.ccml` file. The path is relative to the working directory. If reading fails, or a line has a syntax error, the program already in memory stays.
 
-`LIST` without a range shows the whole program. The range has the same form as for `DEL`. If the range contains no lines, the output stays empty. The indentation is that of the whole program, even when `FOR` or `PROC` stands before the range.
+`LIST` without a range shows the whole program. The range has the same form as for `DEL`. If the range contains no lines, the output stays empty. `LIST name` shows the `PROC` or `FUNC` of that name, including nested routines, through the matching `ENDPROC` or `ENDFUNC`. A file name in quotes writes the output to a file, in the same text `SAVE` uses. The indentation is that of the whole program, even when `FOR` or `PROC` stands before the range.
 
 ```
 > LIST 20
 > LIST -30
 > LIST 40-
 > LIST 10-50
+> LIST "liste.txt"
+> LIST 10-50,"liste.txt"
+> LIST greet
+> LIST square,"square.cml"
 ```
 
 `AUTO` switches to entering program lines. The next line number is the prompt. `AUTO` starts at 10 and steps by 10. `AUTO 100` sets the start, `AUTO 100,5` sets start and step, `AUTO ,20` sets only the step. An input without its own number receives the offered number. An input with its own number changes another line and leaves the sequence where it is, unless that number is exactly the one on offer. An empty input ends `AUTO`. A faulty line keeps its number so it can be typed again. When the next number would no longer fit in 1 to 9999, `AUTO` ends after the last valid line. Commands such as `LIST` or `RUN` are program lines in this mode. Leave with an empty input first.
@@ -517,7 +533,7 @@ The path is relative to the working directory. If reading fails, or a line has a
 
 `RENUM` without arguments starts at 10 and steps by 10. `RENUM 100` sets the start, `RENUM 100,5` sets start and step, `RENUM ,20` sets only the step. Start and step are at least 1. If a new number would no longer fit in 1 to 9999, the old numbering stays. Labels are names. `RENUM` does not rewrite them.
 
-`CON` is a direct-mode command only. After `STOP` execution continues at the next line. After an error that was not caught, it runs the faulty line again. Assignments in direct mode are kept and change the interrupted program. `RUN` always starts from the beginning. A change to the program text (`LOAD`, `NEW`, a new or deleted line, `DEL`, `RENUM`) drops the continuation. `CON` then reports that no program is interrupted.
+`CON` is a direct-mode command only. After `STOP` execution continues at the next line. After Ctrl+C it runs the interrupted line again. After an error that was not caught, it runs the faulty line again. The interrupt prints `STOP`. Assignments in direct mode are kept and change the interrupted program. `RUN` always starts from the beginning and turns the key interrupt on again. A change to the program text (`LOAD`, `NEW`, a new or deleted line, `DEL`, `RENUM`) drops the continuation. `CON` then reports that no program is interrupted.
 
 If `STOP` stands inside a procedure, `CON` continues inside that procedure. When it ends, execution continues at the line after the call. The same holds when `STOP` stands inside a function that was called in the middle of an expression: after the function ends, execution continues at the line after the call. The expression is not resumed in the middle.
 
@@ -549,11 +565,8 @@ Hello, World
 | `examples/trap.cml` | `TRAP`, `RETRY`, `CON` after `STOP` |
 | `examples/file.cml` | `OPEN`, `WRITE FILE`, `READ FILE`, `EOF` |
 | `examples/files.cml` | `APPEND`, `PRINT FILE`, `INPUT FILE`, `RANDOM` |
+| `examples/multi.cml` | Several statements on one line |
 
 ## 10. Not implemented yet
 
-The tokenizer already recognizes these words. As a statement GoComal reports that they are not supported yet:
-
-`PEEK`, `POKE`, `SYS`.
-
-Also later: several statements on one line, binary load and save. `LIST` into a file and `LIST` of a single procedure are not available. There is no `TRAP ESC` and no `CON` after a key interrupt.
+The tokenizer recognizes `PEEK`, `POKE`, and `SYS`. On the PC, GoComal reports that the command is not supported on this hardware platform, whether it is used as a statement or inside an expression.

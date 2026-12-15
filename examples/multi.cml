@@ -1,0 +1,7 @@
+0010 a:=1; b:=2; PRINT a+b
+0020 PRINT "A";"B"; c:=7
+0030 PRINT c
+0040 IF a=1 THEN PRINT "yes"; b:=0
+0050 PRINT b
+0060 s:=0
+0070 FOR i#:=1 TO 3 DO s:=s+1; PRINT s

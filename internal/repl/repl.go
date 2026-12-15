@@ -153,11 +153,21 @@ func (s *Session) direct(tokens []tokenizer.Token) (bool, error) {
 		s.Env.CloseFiles()
 		return false, nil
 	case tokenizer.List:
-		from, to, err := lineRange(tokens, false)
+		from, to, name, file, err := listSpec(tokens)
 		if err != nil {
 			return false, err
 		}
-		text := listing.FormatRange(s.Program.Lines(), from, to)
+		lines := s.Program.Lines()
+		if name != "" {
+			from, to, err = listing.ProcSpan(lines, name)
+			if err != nil {
+				return false, err
+			}
+		}
+		text := listing.FormatRange(lines, from, to)
+		if file != "" {
+			return false, writeListing(file, text)
+		}
 		if text != "" {
 			fmt.Fprintln(s.Out, text)
 		}
@@ -175,7 +185,7 @@ func (s *Session) direct(tokens []tokenizer.Token) (bool, error) {
 		if len(tokens) != 1 {
 			return false, fmt.Errorf("Syntaxfehler: unerwartet: %s", tokens[1].Text)
 		}
-		return false, runtime.Scan(s.Program)
+		return false, s.Scan()
 	case tokenizer.Del:
 		from, to, err := lineRange(tokens, true)
 		if err != nil {
@@ -223,8 +233,19 @@ func (s *Session) Run() error {
 	return runtime.RunInput(s.Program, s.Env, s.Out, s.In)
 }
 
+// Scan prüft Syntax und Struktur des Programms, ohne es auszuführen.
+func (s *Session) Scan() error {
+	return runtime.Scan(s.Program)
+}
+
 func (s *Session) load(path string) error {
-	lines, err := program.ParseFile(path)
+	var lines []program.Line
+	var err error
+	if program.IsBinaryPath(path) {
+		lines, err = program.ReadBinary(path)
+	} else {
+		lines, err = program.ParseFile(path)
+	}
 	if err != nil {
 		return err
 	}
@@ -243,7 +264,13 @@ func (s *Session) load(path string) error {
 }
 
 func (s *Session) save(path string) error {
-	text := listing.Format(s.Program.Lines())
+	if program.IsBinaryPath(path) {
+		return program.WriteBinary(path, s.Program.Lines())
+	}
+	return writeListing(path, listing.Format(s.Program.Lines()))
+}
+
+func writeListing(path, text string) error {
 	if text != "" {
 		text += "\n"
 	}
@@ -251,6 +278,48 @@ func (s *Session) save(path string) error {
 		return fmt.Errorf("Datei %s: %w", path, err)
 	}
 	return nil
+}
+
+// listSpec liest LIST [bereich|name] [,"datei"].
+func listSpec(tokens []tokenizer.Token) (from, to int, name, file string, err error) {
+	rest := tokens[1:]
+	if len(rest) == 0 {
+		return 1, 9999, "", "", nil
+	}
+	if rest[0].Kind == tokenizer.Str && len(rest) == 1 {
+		if rest[0].Text == "" {
+			return 0, 0, "", "", fmt.Errorf("Dateiname fehlt")
+		}
+		return 1, 9999, "", rest[0].Text, nil
+	}
+	head, file, err := splitListFile(rest)
+	if err != nil {
+		return 0, 0, "", "", err
+	}
+	if len(head) == 1 && head[0].Kind == tokenizer.Ident {
+		return 0, 0, head[0].Text, file, nil
+	}
+	if len(head) == 0 {
+		return 0, 0, "", "", fmt.Errorf("Syntaxfehler: LIST")
+	}
+	from, to, err = lineRange(append([]tokenizer.Token{tokens[0]}, head...), false)
+	return from, to, "", file, err
+}
+
+func splitListFile(rest []tokenizer.Token) (head []tokenizer.Token, file string, err error) {
+	for i, t := range rest {
+		if t.Kind != tokenizer.Comma {
+			continue
+		}
+		if i+2 != len(rest) || rest[i+1].Kind != tokenizer.Str {
+			return nil, "", fmt.Errorf("Syntaxfehler: LIST")
+		}
+		if rest[i+1].Text == "" {
+			return nil, "", fmt.Errorf("Dateiname fehlt")
+		}
+		return rest[:i], rest[i+1].Text, nil
+	}
+	return rest, "", nil
 }
 
 // fileCommand erkennt LOAD oder SAVE. ok ist auch dann wahr, wenn der Dateiname fehlt.

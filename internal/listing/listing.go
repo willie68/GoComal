@@ -33,6 +33,51 @@ func FormatRange(lines []program.Line, from, to int) string {
 	return formatLines(lines, from, to)
 }
 
+// ProcSpan liefert die Zeilen von der PROC oder FUNC name bis zu ihrem ENDPROC oder ENDFUNC.
+// Verschachtelte Routinen gehören dazu. Die Einrückung bleibt die des ganzen Programms.
+func ProcSpan(lines []program.Line, name string) (from, to int, err error) {
+	var stack []bool
+	for _, ln := range lines {
+		_, stmt := renderBody(ln.Source)
+		switch s := stmt.(type) {
+		case *parser.ProcStmt:
+			if len(stack) == 0 {
+				if s.Name != name {
+					continue
+				}
+				from = ln.Number
+			}
+			stack = append(stack, s.IsFunc)
+		case *parser.EndProcStmt:
+			if len(stack) == 0 {
+				continue
+			}
+			isFunc := stack[len(stack)-1]
+			if isFunc != s.IsFunc {
+				closer := "ENDPROC"
+				if s.IsFunc {
+					closer = "ENDFUNC"
+				}
+				return 0, 0, fmt.Errorf("Zeile %d: %s passt nicht zu %s", ln.Number, closer, name)
+			}
+			stack = stack[:len(stack)-1]
+			if len(stack) == 0 {
+				return from, ln.Number, nil
+			}
+		}
+	}
+	if from == 0 {
+		return 0, 0, fmt.Errorf("%s ist keine PROC oder FUNC", name)
+	}
+	closer := "ENDPROC"
+	kind := "PROC"
+	if stack[0] {
+		closer = "ENDFUNC"
+		kind = "FUNC"
+	}
+	return 0, 0, fmt.Errorf("%s %s ohne %s", kind, name, closer)
+}
+
 func formatLines(lines []program.Line, from, to int) string {
 	var stack []block
 	out := make([]string, 0, len(lines))

@@ -213,6 +213,7 @@ var (
 	errStop   = errors.New("STOP")
 	errEnd    = errors.New("END")
 	errReturn = errors.New("RETURN")
+	errEscape = errors.New("ESCAPE")
 )
 
 // Execute führt eine Direktanweisung aus.
@@ -231,7 +232,10 @@ func ExecuteInput(stmt parser.Stmt, env *Env, out io.Writer, in io.Reader) error
 	if out == nil {
 		out = io.Discard
 	}
-	m := &machine{env: env, out: out, in: in}
+	m := &machine{env: env, out: out, in: in, escOn: true}
+	disarm := armEscape()
+	defer disarm()
+	clearEscape()
 	err := m.execInline(stmt)
 	var gs *gotoSignal
 	if errors.As(err, &gs) {
@@ -272,12 +276,12 @@ func RunInput(p *program.Program, env *Env, out io.Writer, in io.Reader) error {
 	if err != nil {
 		return err
 	}
-	m := &machine{lines: lines, stmts: stmts, env: env, out: out, in: in, procs: img.procs, data: img.data}
+	m := &machine{lines: lines, stmts: stmts, env: env, out: out, in: in, procs: img.procs, data: img.data, escOn: true}
 	return m.run(0)
 }
 
 func finish(err error, prefix string) error {
-	if err == nil || errors.Is(err, errStop) || errors.Is(err, errEnd) {
+	if err == nil || errors.Is(err, errStop) || errors.Is(err, errEnd) || errors.Is(err, errEscape) {
 		return nil
 	}
 	return fmt.Errorf("%s%s", prefix, err.Error())
@@ -358,6 +362,7 @@ type machine struct {
 	retPC   int
 	pauseAt int
 	paused  bool
+	escOn   bool
 	errText string
 	errLine int
 }
@@ -382,7 +387,8 @@ func (m *machine) execLine(pc int) (int, error) {
 	case *parser.PrintStmt, *parser.ZoneStmt, *parser.ImportStmt, *parser.AssignStmt, *parser.StopStmt, *parser.EndStmt,
 		*parser.CallStmt, *parser.ReturnStmt, *parser.DimStmt, *parser.InputStmt,
 		*parser.ReadStmt, *parser.RestoreStmt, *parser.DataStmt, *parser.LabelStmt, *parser.GotoStmt,
-		*parser.OpenStmt, *parser.CloseStmt, *parser.ReadFileStmt, *parser.WriteStmt:
+		*parser.OpenStmt, *parser.CloseStmt, *parser.ReadFileStmt, *parser.WriteStmt,
+		*parser.SeqStmt, *parser.TrapEscStmt:
 		return m.afterInline(pc, m.execInline(m.stmts[pc]))
 	case *parser.ProcStmt:
 		if s.After < 0 {
@@ -541,6 +547,9 @@ func (m *machine) execInline(stmt parser.Stmt) error {
 			return fmt.Errorf("unvollständige Anweisung")
 		}
 		for {
+			if m.escapeHit() {
+				return errEscape
+			}
 			ok, err := m.truthyExpr(s.Cond)
 			if err != nil || !ok {
 				return err
@@ -559,6 +568,16 @@ func (m *machine) execInline(stmt parser.Stmt) error {
 		return m.doStop(s)
 	case *parser.EndStmt:
 		return errEnd
+	case *parser.TrapEscStmt:
+		m.escOn = s.On
+		return nil
+	case *parser.SeqStmt:
+		for _, sub := range s.Stmts {
+			if err := m.execInline(sub); err != nil {
+				return err
+			}
+		}
+		return nil
 	default:
 		return fmt.Errorf("unvollständige Anweisung")
 	}
@@ -768,6 +787,9 @@ func (m *machine) forInline(s *parser.ForStmt) error {
 		return err
 	}
 	for {
+		if m.escapeHit() {
+			return errEscape
+		}
 		cur, err := m.env.Get(s.Var)
 		if err != nil {
 			return err
