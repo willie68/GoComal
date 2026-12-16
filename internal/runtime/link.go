@@ -16,26 +16,25 @@ type frame struct {
 }
 
 type procInfo struct {
-	Name   string
-	Params []parser.Param
-	IsFunc bool
-	Closed bool
-	Start  int
-	End    int
+	*parser.ProcStmt
+	Start int
+	owner *procInfo // lexikalisch umschließende Routine, nil auf oberster Ebene
+	image *programImage
 }
 
 type programImage struct {
-	procs    map[string]procInfo
+	lines    []program.Line
+	stmts    []parser.Stmt
+	procs    map[string]*procInfo
 	data     []parser.Expr
 	dataLine []int
 }
 
 // link setzt Sprungziele für mehrzeilige IF, FOR, WHILE und REPEAT.
 // Kurze Formen (Rumpf in derselben Zeile) bleiben außen vor.
-func link(lines []program.Line, stmts []parser.Stmt, img *programImage) error {
-	if img.procs == nil {
-		img.procs = map[string]procInfo{}
-	}
+func link(img *programImage) error {
+	lines, stmts := img.lines, img.stmts
+	img.procs = map[string]*procInfo{}
 	var stack []frame
 	labels := map[string]struct {
 		index int
@@ -51,6 +50,9 @@ func link(lines []program.Line, stmts []parser.Stmt, img *programImage) error {
 	for i, st := range stmts {
 		owner := procOwner(stack)
 		for _, st := range expandLine(st) {
+			if err := linkContext(st, stack, img.procs[owner]); err != nil {
+				return fail(i, err.Error())
+			}
 			switch s := st.(type) {
 			case *parser.IfStmt:
 				if s.Body == nil {
@@ -205,7 +207,13 @@ func link(lines []program.Line, stmts []parser.Stmt, img *programImage) error {
 				if _, ok := labels[s.Name]; ok {
 					return fail(i, "Name "+s.Name+" ist schon vergeben")
 				}
-				img.procs[s.Name] = procInfo{Name: s.Name, Params: s.Params, IsFunc: s.IsFunc, Closed: s.Closed}
+				img.procs[s.Name] = &procInfo{
+					ProcStmt: s, Start: i + 1, owner: img.procs[owner], image: img,
+				}
+				if s.File != nil {
+					s.After = i + 1
+					break
+				}
 				kind := "PROC"
 				if s.IsFunc {
 					kind = "FUNC"
@@ -228,7 +236,6 @@ func link(lines []program.Line, stmts []parser.Stmt, img *programImage) error {
 				}
 				ps.End = i
 				ps.After = i + 1
-				img.procs[ps.Name] = procInfo{Name: ps.Name, Params: ps.Params, IsFunc: ps.IsFunc, Closed: ps.Closed, Start: fr.index + 1, End: i}
 			case *parser.LabelStmt:
 				if _, ok := labels[s.Name]; ok {
 					return fail(i, "Marke "+s.Name+" ist schon vergeben")
@@ -260,6 +267,15 @@ func link(lines []program.Line, stmts []parser.Stmt, img *programImage) error {
 				}
 				s.Head = fr.index
 				s.After = i + 1
+			case *parser.LoopStmt:
+				stack = append(stack, frame{kind: "LOOP", index: i, elseAt: -1})
+			case *parser.EndLoopStmt:
+				fr, err := popFrame(&stack, i, "LOOP", "ENDLOOP", lines)
+				if err != nil {
+					return err
+				}
+				s.Head = fr.index
+				stmts[fr.index].(*parser.LoopStmt).After = i + 1
 			}
 			if err := noteLeaf(nestedBody(st), i, owner, labels, img, lines, &gotos, &gotoOwner, &restores, &restoreLine); err != nil {
 				return err
@@ -271,6 +287,7 @@ func link(lines []program.Line, stmts []parser.Stmt, img *programImage) error {
 		open := map[string]string{
 			"IF": "IF ohne ENDIF", "CASE": "CASE ohne ENDCASE", "TRAP": "TRAP ohne ENDTRAP",
 			"FOR": "FOR ohne ENDFOR", "WHILE": "WHILE ohne ENDWHILE", "REPEAT": "REPEAT ohne UNTIL",
+			"LOOP": "LOOP ohne ENDLOOP",
 			"PROC": "PROC ohne ENDPROC", "FUNC": "FUNC ohne ENDFUNC",
 		}
 		msg := open[fr.kind]
@@ -344,6 +361,48 @@ func regionName(owner string) string {
 		return "das Hauptprogramm"
 	}
 	return owner
+}
+
+// linkContext prüft auch nicht ausgeführte Zweige und Kurzformen. Sequenzen
+// sind bereits von expandLine in einzelne Anweisungen zerlegt worden.
+func linkContext(st parser.Stmt, stack []frame, proc *procInfo) error {
+	for body := nestedBody(st); body != nil; body = nestedBody(st) {
+		st = body
+	}
+	switch s := st.(type) {
+	case *parser.ExitStmt:
+		for j := len(stack) - 1; j >= 0; j-- {
+			if stack[j].kind == "LOOP" {
+				s.Loop = stack[j].index
+				return nil
+			}
+		}
+		return fmt.Errorf("EXIT außerhalb von LOOP")
+	case *parser.RetryStmt:
+		for j := len(stack) - 1; j >= 0; j-- {
+			if stack[j].kind == "TRAP" {
+				if stack[j].elseAt >= 0 {
+					return nil
+				}
+				break
+			}
+		}
+		return fmt.Errorf("RETRY nur im HANDLER")
+	case *parser.ImportStmt:
+		if proc == nil || !proc.Closed {
+			return fmt.Errorf("IMPORT nur in CLOSED")
+		}
+	case *parser.ReturnStmt:
+		switch {
+		case proc == nil:
+			return fmt.Errorf("RETURN außerhalb einer Prozedur")
+		case proc.IsFunc && s.Expr == nil:
+			return fmt.Errorf("Funktion ohne Rückgabewert")
+		case !proc.IsFunc && s.Expr != nil:
+			return fmt.Errorf("Prozedur gibt keinen Wert zurück")
+		}
+	}
+	return nil
 }
 
 func expandLine(st parser.Stmt) []parser.Stmt {
@@ -466,6 +525,8 @@ func openerName(closer string) string {
 		return "WHILE"
 	case "UNTIL":
 		return "REPEAT"
+	case "ENDLOOP":
+		return "LOOP"
 	case "ENDPROC":
 		return "PROC"
 	case "ENDFUNC":

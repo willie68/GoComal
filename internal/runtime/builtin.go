@@ -41,6 +41,26 @@ func (m *machine) evalBuiltin(e *parser.BuiltinExpr) (Value, error) {
 		return builtinExp(args[0])
 	case tokenizer.Log:
 		return builtinLog(args[0])
+	case tokenizer.Ln:
+		return builtinLn(args[0])
+	case tokenizer.Acs:
+		return builtinArc(math.Acos, "ACS", args[0])
+	case tokenizer.Asn:
+		return builtinArc(math.Asin, "ASN", args[0])
+	case tokenizer.Deg:
+		return builtinScale(180/math.Pi, args[0])
+	case tokenizer.Rad:
+		return builtinScale(math.Pi/180, args[0])
+	case tokenizer.Frac:
+		return builtinFrac(args[0])
+	case tokenizer.Round:
+		return builtinRound(args[0])
+	case tokenizer.Pi:
+		return Value{Kind: valFloat, Float: math.Pi}, nil
+	case tokenizer.Err:
+		return Value{Kind: valInt, Int: int64(m.errCode)}, nil
+	case tokenizer.Spc:
+		return builtinSpc(args[0])
 	case tokenizer.Sin:
 		return builtinTrig(math.Sin, args[0])
 	case tokenizer.Cos:
@@ -63,6 +83,10 @@ func (m *machine) evalBuiltin(e *parser.BuiltinExpr) (Value, error) {
 		return Value{Kind: valStr, Str: m.errText}, nil
 	case tokenizer.ErrLine:
 		return Value{Kind: valInt, Int: int64(m.errLine)}, nil
+	case tokenizer.DirStr:
+		return m.builtinDir()
+	case tokenizer.UnitStr:
+		return Value{Kind: valStr, Str: m.env.root().unitName()}, nil
 	case tokenizer.EofKw:
 		return m.builtinEof(args[0])
 	default:
@@ -156,6 +180,73 @@ func builtinExp(v Value) (Value, error) {
 		return Value{}, err
 	}
 	return finite(math.Exp(f))
+}
+
+func builtinLn(v Value) (Value, error) {
+	f, err := needNum(v)
+	if err != nil {
+		return Value{}, err
+	}
+	if f <= 0 {
+		return Value{}, fmt.Errorf("LN: positive Zahl erwartet")
+	}
+	return finite(math.Log(f))
+}
+
+func builtinArc(fn func(float64) float64, name string, v Value) (Value, error) {
+	f, err := needNum(v)
+	if err != nil {
+		return Value{}, err
+	}
+	if f < -1 || f > 1 {
+		return Value{}, fmt.Errorf("%s: Argument außerhalb", name)
+	}
+	return finite(fn(f))
+}
+
+func builtinScale(factor float64, v Value) (Value, error) {
+	f, err := needNum(v)
+	if err != nil {
+		return Value{}, err
+	}
+	return finite(f * factor)
+}
+
+func builtinFrac(v Value) (Value, error) {
+	switch v.Kind {
+	case valInt:
+		return Value{Kind: valInt, Int: 0}, nil
+	case valFloat:
+		return finite(v.Float - math.Trunc(v.Float))
+	default:
+		return Value{}, fmt.Errorf("Zahl erwartet")
+	}
+}
+
+func builtinRound(v Value) (Value, error) {
+	switch v.Kind {
+	case valInt:
+		return v, nil
+	case valFloat:
+		r := math.Round(v.Float)
+		if r >= math.MinInt64 && r <= math.MaxInt64 && !math.IsInf(r, 0) {
+			return Value{Kind: valInt, Int: int64(r)}, nil
+		}
+		return finite(r)
+	default:
+		return Value{}, fmt.Errorf("Zahl erwartet")
+	}
+}
+
+func builtinSpc(v Value) (Value, error) {
+	n, err := wholeExact(v)
+	if err != nil {
+		return Value{}, err
+	}
+	if n < 0 || n > 32767 {
+		return Value{}, fmt.Errorf("SPC$: 0 bis 32767 erwartet")
+	}
+	return Value{Kind: valStr, Str: strings.Repeat(" ", int(n))}, nil
 }
 
 func builtinLog(v Value) (Value, error) {

@@ -50,6 +50,12 @@ func TestTokenizeExitAndSigns(t *testing.T) {
 	assert.Equal(t, []Kind{Exit, Minus, Num}, kinds(toks(t, "exit -1")))
 	assert.Equal(t, []string{"EXIT", "-", "1"}, texts(toks(t, "exit -1")))
 	assert.Equal(t, []Kind{Exit, Comma, Minus, Num}, kinds(toks(t, "exit ,-1")))
+	assert.Equal(t, []Kind{File, Num}, kinds(toks(t, "# 1")))
+	assert.Equal(t, []string{"#", "1"}, texts(toks(t, "# 1")))
+	assert.Equal(t, []Kind{Ident}, kinds(toks(t, "a#")))
+	assert.Equal(t, []Kind{Quit}, kinds(toks(t, "quit")))
+	assert.Equal(t, []Kind{Renumber}, kinds(toks(t, "renumber")))
+	assert.Equal(t, []Kind{Trace, Ident}, kinds(toks(t, "trace on")))
 }
 
 func TestTokenizeRealLines(t *testing.T) {
@@ -83,6 +89,9 @@ func TestTokenizeRealLines(t *testing.T) {
 
 	assert.Equal(t, []Kind{Num}, kinds(toks(t, ".5")))
 	assert.Equal(t, "2.5E-2", toks(t, "2.5E-2")[0].Text)
+	assert.Equal(t, []Kind{Ident, AssignPlus, Num}, kinds(toks(t, "a:+1")))
+	assert.Equal(t, []Kind{Ident, AssignMinus, Num}, kinds(toks(t, "k:-2")))
+	assert.Equal(t, []Kind{Eor, Ln, Pi, Spc}, kinds(toks(t, "EOR LN PI SPC$")))
 	assert.Equal(t, []Kind{Power}, kinds(toks(t, "↑")))
 	assert.Equal(t, []Kind{Ne, Ge}, kinds(toks(t, "<>>=")))
 }

@@ -3,9 +3,11 @@ package runtime
 import (
 	"bytes"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 
@@ -83,6 +85,121 @@ func TestEscapeAndContinue(t *testing.T) {
 	w = &escapeWriter{mark: "a\n"}
 	require.NoError(t, Run(p, NewEnv(), w))
 	assert.Equal(t, "a\nb\n", w.buf.String())
+}
+
+type holdReader struct {
+	once    sync.Once
+	started chan struct{}
+	release chan struct{}
+	data    []byte
+}
+
+func (h *holdReader) Read(p []byte) (int, error) {
+	h.once.Do(func() { close(h.started) })
+	<-h.release
+	if len(h.data) == 0 {
+		return 0, io.EOF
+	}
+	n := copy(p, h.data)
+	h.data = h.data[n:]
+	if n == 0 {
+		return 0, io.EOF
+	}
+	return n, nil
+}
+
+func TestInputEscape(t *testing.T) {
+	lines, err := program.ParseSource("10 INPUT a$\n20 PRINT a$\n")
+	require.NoError(t, err)
+	p := program.New()
+	p.SetLines(lines)
+	h := &holdReader{started: make(chan struct{}), release: make(chan struct{})}
+	go func() {
+		<-h.started
+		RequestEscape()
+	}()
+	var buf bytes.Buffer
+	require.NoError(t, RunInput(p, NewEnv(), &buf, h))
+	close(h.release)
+	assert.Equal(t, "STOP\n", buf.String())
+
+	lines, err = program.ParseSource("10 TRAP ESC-\n20 INPUT a$\n30 PRINT a$\n")
+	require.NoError(t, err)
+	p = program.New()
+	p.SetLines(lines)
+	h = &holdReader{started: make(chan struct{}), release: make(chan struct{}), data: []byte("hi\n")}
+	go func() {
+		<-h.started
+		RequestEscape()
+		close(h.release)
+	}()
+	buf.Reset()
+	require.NoError(t, RunInput(p, NewEnv(), &buf, h))
+	assert.Equal(t, "hi\n", buf.String())
+}
+
+func TestTracePageCursor(t *testing.T) {
+	mustRun(t, "10 PAGE\n20 CURSOR 1,2\n30 TRACE on\n40 PRINT \"a\"\n50 TRACE off\n60 PRINT \"b\"\n",
+		"\x1b[2J\x1b[H\x1b[3;2H40 PRINT \"a\"\na\n50 TRACE off\nb\n")
+
+	_, err := runSrc(t, "10 CURSOR -1,0\n")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "CURSOR außerhalb")
+
+	_, err = runSrc(t, "10 TRACE maybe\n")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "ON oder OFF")
+
+	env := NewEnv()
+	first, err := program.ParseSource("10 TRACE on\n20 PRINT \"a\"\n")
+	require.NoError(t, err)
+	p := program.New()
+	p.SetLines(first)
+	var buf bytes.Buffer
+	require.NoError(t, Run(p, env, &buf))
+	second, err := program.ParseSource("10 PRINT \"b\"\n")
+	require.NoError(t, err)
+	p.SetLines(second)
+	buf.Reset()
+	require.NoError(t, Run(p, env, &buf))
+	assert.Equal(t, "10 PRINT \"b\"\nb\n", buf.String())
+}
+
+func TestAssignAndShortCircuit(t *testing.T) {
+	mustRun(t, "10 PRINT 0 AND THEN 1/0\n20 PRINT 1 OR THEN 1/0\n", "0\n1\n")
+	_, err := runSrc(t, "10 PRINT 1 AND THEN 1/0\n")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "Division durch 0")
+	_, err = runSrc(t, "10 s$:=\"ab\"\n20 s$:-\n30 PRINT 1\n")
+	require.Error(t, err)
+	_, err = runSrc(t, "10 s$:=\"ab\"\n20 s$:-\"b\"\n")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "Zahl")
+	_, err = runSrc(t, "10 a:+1\n")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "nicht definiert")
+	mustRun(t, "10 DIM n(2)\n20 n(1):=3\n30 n(1):+4\n40 n(1):-1\n50 PRINT n(1)\n60 PRINT n(2)\n", "6\n0\n")
+
+	lines, err := program.ParseSource("10 DIM a(2)\n20 INPUT a, b#\n30 PRINT a(1)\n40 PRINT a(2)\n50 PRINT b#\n")
+	require.NoError(t, err)
+	p := program.New()
+	p.SetLines(lines)
+	var buf bytes.Buffer
+	require.NoError(t, RunInput(p, NewEnv(), &buf, strings.NewReader("5, 6\n")))
+	assert.Equal(t, "5\n5\n6\n", buf.String())
+
+	dir := t.TempDir()
+	path := filepath.ToSlash(filepath.Join(dir, "a.dat"))
+	src := fmt.Sprintf("10 OPEN FILE 1,\"%s\",WRITE\n20 PRINT FILE 1: 4\n30 CLOSE\n40 OPEN FILE 1,\"%s\",READ\n50 DIM a(2)\n60 INPUT FILE 1: a\n70 PRINT a(1)\n80 PRINT a(2)\n90 CLOSE\n", path, path)
+	mustRun(t, src, "4\n4\n")
+
+	_, err = runSrc(t, "10 PRINT SPC$(-1)\n")
+	require.Error(t, err)
+	_, err = runSrc(t, "10 PRINT ACS(2)\n")
+	require.Error(t, err)
+	_, err = runSrc(t, "10 PRINT LN(0)\n")
+	require.Error(t, err)
+	mustRun(t, "10 PRINT ERR\n", "0\n")
 }
 
 func TestExpressions(t *testing.T) {
@@ -284,6 +401,173 @@ func TestProceduresDataGoto(t *testing.T) {
 	assert.Contains(t, err.Error(), "Marke")
 }
 
+func TestLoop(t *testing.T) {
+	mustRun(t, `
+10 LOOP
+20   PRINT "a"
+30   LOOP
+40     PRINT "b"
+50     EXIT
+60   ENDLOOP
+70   EXIT
+80 ENDLOOP
+90 PRINT "c"
+`, "a\nb\nc\n")
+
+	mustRun(t, `
+10 n:=0
+20 LOOP
+30   n:+1
+40   EXIT IF n=1
+50   PRINT "no"
+60 ENDLOOP
+70 PRINT n
+`, "1\n")
+
+	mustRun(t, "10 n:=0\n20 LOOP\n30 n:+1; EXIT WHEN n=2; PRINT n\n40 ENDLOOP\n", "1\n")
+	mustRun(t, "10 IF 1 THEN NULL\n20 PRINT \"ok\"\n", "ok\n")
+
+	_, err := runSrc(t, "10 EXIT\n")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "außerhalb von LOOP")
+	_, err = runSrc(t, "10 WHILE 1 DO\n20 EXIT\n30 ENDWHILE\n")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "außerhalb von LOOP")
+	_, err = runSrc(t, "10 LOOP\n20 PRINT 1\n")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "ENDLOOP")
+	_, err = runSrc(t, "10 ENDLOOP\n")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "ohne LOOP")
+}
+
+func TestParams(t *testing.T) {
+	mustRun(t, "10 x:=1\n20 add\n30 PRINT x\n40 PROC add\n50 LOCAL y\n60 y:=4\n70 x:+y\n80 ENDPROC\n", "5\n")
+	_, err := runSrc(t, "10 x:=1\n20 add\n30 PRINT y\n40 PROC add\n50 LOCAL y\n60 y:=4\n70 ENDPROC\n")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "nicht definiert")
+
+	mustRun(t, "10 DATA \"Ada\",\"Ben\"\n20 show(next$())\n30 PROC show(NAME t$)\n40 PRINT t$\n50 PRINT t$\n60 ENDPROC\n70 FUNC next$ CLOSED\n80 READ a$\n90 RETURN a$\n100 ENDFUNC\n", "Ada\nBen\n")
+	_, err = runSrc(t, "10 set(\"a\")\n20 PROC set(NAME t$)\n30 t$:=\"x\"\n40 ENDPROC\n")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "NAME-Parameter")
+
+	mustRun(t, "10 aap(real)\n20 PROC aap(PROC a)\n30 a\n40 ENDPROC\n50 PROC a\n60 PRINT \"inner\"\n70 ENDPROC\n80 PROC real\n90 PRINT \"real\"\n100 ENDPROC\n", "real\n")
+	mustRun(t, "10 use(sq)\n20 PROC use(FUNC f)\n30 PRINT f(3)\n40 ENDPROC\n50 FUNC sq(n)\n60 RETURN n*n\n70 ENDFUNC\n", "9\n")
+	_, err = runSrc(t, "10 use(sq)\n20 PROC use(FUNC f$)\n30 PRINT f$\n40 ENDPROC\n50 FUNC sq(n)\n60 RETURN n*n\n70 ENDFUNC\n")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "Typ passt nicht")
+
+	mustRun(t, "10 outer(hello)\n20 PROC outer(PROC c)\n30 inner\n40 ENDPROC\n50 PROC inner\n60 c\n70 ENDPROC\n80 PROC hello\n90 PRINT \"hi\"\n100 ENDPROC\n", "hi\n")
+	_, err = runSrc(t, "10 outer(hello)\n20 PROC outer(PROC c)\n30 inner\n40 ENDPROC\n50 PROC inner CLOSED\n60 c\n70 ENDPROC\n80 PROC hello\n90 PRINT \"hi\"\n100 ENDPROC\n")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "nicht definiert")
+
+	mustRun(t, "10 x:=1\n20 take\n30 PRINT x\n40 PROC take CLOSED\n50 IMPORT _program: x\n60 x:+3\n70 ENDPROC\n", "4\n")
+	mustRun(t, "10 x:=2\n20 grab\n30 PRINT x\n40 PROC grab CLOSED\n50 GLOBAL x\n60 x:=x+5\n70 ENDPROC\n", "7\n")
+	_, err = runSrc(t, "10 x:=1\n20 p\n30 PROC p CLOSED\n40 IMPORT nope: x\n50 ENDPROC\n")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "Umgebung")
+	_, err = runSrc(t, "10 p(1)\n20 PROC p(n)\n30 LOCAL n\n40 ENDPROC\n")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "Parameter")
+
+	_, err = runSrc(t, "10 PROC p STATIC\n20 ENDPROC\n30 p\n")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "EXTERNAL")
+	_, err = runSrc(t, "10 PROC p DYNAMIC\n20 ENDPROC\n30 p\n")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "EXTERNAL")
+	_, err = runSrc(t, "10 PROC p EXTERNAL \"a\"\n20 p\n")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "a")
+	_, err = runSrc(t, "10 PROC p(a, a)\n20 ENDPROC\n30 p(1,2)\n")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "doppelt")
+}
+
+func TestExternal(t *testing.T) {
+	dir := t.TempDir()
+	greet := filepath.ToSlash(filepath.Join(dir, "greet.cml"))
+	body := "10 PROC greet(name$)\n20 PRINT name$\n30 ENDPROC greet\n"
+	require.NoError(t, os.WriteFile(filepath.FromSlash(greet), []byte(body), 0o644))
+	mustRun(t, "10 PROC greet(who$) EXTERNAL \""+greet+"\"\n20 greet(\"Ada\")\n", "Ada\n")
+
+	sq := filepath.ToSlash(filepath.Join(dir, "sq.cml"))
+	require.NoError(t, os.WriteFile(filepath.FromSlash(sq), []byte("10 FUNC sq(n)\n20 RETURN n*n\n30 ENDFUNC sq\n"), 0o644))
+	mustRun(t, "10 FUNC sq(n) EXTERNAL \""+sq+"\"\n20 PRINT sq(4)\n", "16\n")
+
+	_, err := runSrc(t, "10 PROC greet(n#) EXTERNAL \""+greet+"\"\n20 greet(1)\n")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "Parameter")
+
+	bad := filepath.ToSlash(filepath.Join(dir, "bad.cml"))
+	require.NoError(t, os.WriteFile(filepath.FromSlash(bad), []byte("10 PROC a\n20 ENDPROC\n30 PROC b\n40 ENDPROC\n"), 0o644))
+	_, err = runSrc(t, "10 PROC a EXTERNAL \""+bad+"\"\n20 a\n")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "nur eine Routine")
+
+	dataFile := filepath.ToSlash(filepath.Join(dir, "data.cml"))
+	require.NoError(t, os.WriteFile(filepath.FromSlash(dataFile), []byte("10 PROC a\n20 ENDPROC\n30 DATA 1\n"), 0o644))
+	_, err = runSrc(t, "10 PROC a EXTERNAL \""+dataFile+"\"\n20 a\n")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "DATA")
+
+	stat := filepath.ToSlash(filepath.Join(dir, "stat.cml"))
+	require.NoError(t, os.WriteFile(filepath.FromSlash(stat), []byte("10 PROC say\n20 PRINT \"one\"\n30 ENDPROC say\n"), 0o644))
+	rewrite := "30 OPEN FILE 1,\"" + stat + "\",WRITE\n40 PRINT FILE 1: \"10 PROC say\"\n50 PRINT FILE 1: \"20 PRINT \"\"two\"\"\"\n60 PRINT FILE 1: \"30 ENDPROC say\"\n70 CLOSE FILE 1\n80 say\n"
+	mustRun(t, "10 PROC say STATIC EXTERNAL \""+stat+"\"\n20 say\n"+rewrite, "one\none\n")
+	require.NoError(t, os.WriteFile(filepath.FromSlash(stat), []byte("10 PROC say\n20 PRINT \"one\"\n30 ENDPROC say\n"), 0o644))
+	mustRun(t, "10 PROC say DYNAMIC EXTERNAL \""+stat+"\"\n20 say\n"+rewrite, "one\ntwo\n")
+}
+
+func TestHostFiles(t *testing.T) {
+	old, err := os.Getwd()
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = os.Chdir(old) })
+	got, err := runSrc(t, "10 OS \"echo gocomal-os\"\n")
+	require.NoError(t, err)
+	assert.Contains(t, got, "gocomal-os")
+	got, err = runSrc(t, "10 PASS \"echo gocomal-pass\"\n")
+	require.NoError(t, err)
+	assert.Contains(t, got, "gocomal-pass")
+	_, err = runSrc(t, "10 OS \"\"\n")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "Befehl fehlt")
+	vol := filepath.VolumeName(old)
+	if vol == "" {
+		vol = "C:"
+	}
+	mustRun(t, "10 UNIT \""+vol+"\"\n20 PRINT UNIT$\n", strings.ToUpper(vol)+"\n")
+	require.NoError(t, os.Chdir(old))
+
+	dir := t.TempDir()
+	require.NoError(t, os.Chdir(dir))
+	require.NoError(t, os.WriteFile("b.txt", []byte("b"), 0o644))
+	require.NoError(t, os.WriteFile("a.txt", []byte("a"), 0o644))
+	mustRun(t, "10 DIR\n", "a.txt\nb.txt\n")
+	mustRun(t, "10 DIR \"*.txt\"\n", "a.txt\nb.txt\n")
+	wd, err := os.Getwd()
+	require.NoError(t, err)
+	mustRun(t, "10 PRINT DIR$\n", wd+"\n")
+	mustRun(t, "10 MKDIR \"sub\"\n", "")
+	mustRun(t, "10 CHDIR \"sub\"\n20 PRINT \"in\"\n", "in\n")
+	mustRun(t, "10 CHDIR \"..\"\n20 RMDIR \"sub\"\n", "")
+	_, err = os.Stat(filepath.Join(dir, "sub"))
+	require.True(t, os.IsNotExist(err))
+	require.NoError(t, os.WriteFile("gone.txt", []byte("x"), 0o644))
+	mustRun(t, "10 DELETE \"gone.txt\"\n", "")
+	_, err = os.Stat(filepath.Join(dir, "gone.txt"))
+	require.True(t, os.IsNotExist(err))
+	require.NoError(t, os.WriteFile("gone.txt", []byte("x"), 0o644))
+	mustRun(t, "10 DEL \"gone.txt\"\n", "")
+	_, err = runSrc(t, "10 MKDIR \"sub\"\n20 DELETE \"sub\"\n")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "Verzeichnis")
+	mustRun(t, "10 RMDIR \"sub\"\n", "")
+	require.NoError(t, os.Chdir(old))
+}
+
 func TestInput(t *testing.T) {
 	lines, err := program.ParseSource("10 INPUT \"Name: \": n$, a#\n20 PRINT n$\n30 PRINT a#\n")
 	require.NoError(t, err)
@@ -293,6 +577,60 @@ func TestInput(t *testing.T) {
 	err = RunInput(p, NewEnv(), &buf, strings.NewReader("Ada, 7\n"))
 	require.NoError(t, err)
 	assert.Equal(t, "Name: Ada\n7\n", buf.String())
+}
+
+func TestOpenComalSuite(t *testing.T) {
+	cases := []struct {
+		file string
+		want string
+	}{
+		{"expr.cml", "7\n3\n1\n8\n1\n1\n1\n2\nabcd\n1\n4\n-1\n-3\n3\n2\n1\n0\n1\n0\n0\n2\n65\nA\n0.5\n12\n0\n3\n32767\n40\n3\n1\n0\n"},
+		{"structure.cml", "yes\nelif\n6\n3\n2\n1\n2\n2\ntwo\n"},
+		{"routine.cml", "16\n2\n6\n3\n"},
+		{"array.cml", "7\n12345\n234\nab345\n4\n9\n0\nx\n1\n"},
+		{"trap.cml", "Division durch 0\n30\nnext\n"},
+		{"print.cml", "A B\n    X\nA    B\nTOTAL $ 25.60\n"},
+		{"assign.cml", "4\nabc\n1\n0\n0\n1\n0\n3\n2\n180\n3\n0.5\n-0.5\n3\n-2\n3\n8\n8\n4\n9\n1\n"},
+		{"loop.cml", "1\n2\nout\ninner\n2\nyes\n"},
+		{"params.cml", "5\n9\n5\nAda\nAda\nhi\n8\n"},
+		{"select.cml", "hi\n"},
+		{"external.cml", "hi\n"},
+		{"screen.cml", "\x1b[2J\x1b[H\x1b[3;2H40 PRINT \"a\"\na\n50 TRACE off\nb\n"},
+	}
+	for _, c := range cases {
+		c := c
+		t.Run(c.file, func(t *testing.T) {
+			lines, err := program.ParseFile("../../examples/opencomal/" + c.file)
+			require.NoError(t, err)
+			if c.file == "external.cml" {
+				wd, err := os.Getwd()
+				require.NoError(t, err)
+				require.NoError(t, os.Chdir(filepath.Join(wd, "../../examples/opencomal")))
+				t.Cleanup(func() { _ = os.Chdir(wd) })
+			}
+			p := program.New()
+			p.SetLines(lines)
+			var buf bytes.Buffer
+			require.NoError(t, Run(p, NewEnv(), &buf))
+			assert.Equal(t, c.want, buf.String())
+		})
+	}
+
+	lines, err := program.ParseFile("../../examples/opencomal/input.cml")
+	require.NoError(t, err)
+	p := program.New()
+	p.SetLines(lines)
+	var buf bytes.Buffer
+	require.NoError(t, RunInput(p, NewEnv(), &buf, strings.NewReader("Ada, 7\n")))
+	assert.Equal(t, "Name: Ada\n7\n", buf.String())
+
+	for _, src := range []string{"10 PRINT PEEK(1)\n", "10 POKE 1,2\n", "10 SYS 1\n"} {
+		_, err := runSrc(t, src)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "Hardwareplattform")
+	}
+	_, err = program.ParseSource("10 set'color:=1\n")
+	require.Error(t, err)
 }
 
 func TestExampleFiles(t *testing.T) {

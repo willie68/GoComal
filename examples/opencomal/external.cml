@@ -1,0 +1,3 @@
+0010 // EXTERNAL lädt greet aus der Nachbardatei mod.cml
+0020 PROC greet EXTERNAL "mod.cml"
+0030 greet

@@ -1,0 +1,37 @@
+0010 // LOCAL, NAME, a PROC parameter, IMPORT from _program
+0020 x:=1
+0030 bump
+0040 PRINT x
+0050 own
+0060 PRINT x
+0070 show(tag$())
+0080 hand(hello)
+0090 take
+0100 PRINT x
+0110 FUNC tag$
+0120   RETURN "Ada"
+0130 ENDFUNC tag$
+0140 PROC bump
+0150   LOCAL y
+0160   y:=4
+0170   x:+y
+0180 ENDPROC bump
+0190 PROC own CLOSED
+0200   LOCAL x
+0210   x:=9
+0220   PRINT x
+0230 ENDPROC own
+0240 PROC show(NAME t$)
+0250   PRINT t$
+0260   PRINT t$(1:3)
+0270 ENDPROC show
+0280 PROC hand(PROC c)
+0290   c
+0300 ENDPROC hand
+0310 PROC hello
+0320   PRINT "hi"
+0330 ENDPROC hello
+0340 PROC take CLOSED
+0350   IMPORT _program: x
+0360   x:+3
+0370 ENDPROC take

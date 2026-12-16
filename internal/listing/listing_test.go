@@ -7,6 +7,12 @@ import (
 	"github.com/willie68/gocomal/internal/program"
 )
 
+func TestFormatLoop(t *testing.T) {
+	lines, err := program.ParseSource("10 LOOP\n20 PRINT 1\n30 ENDLOOP\n")
+	assert.NoError(t, err)
+	assert.Equal(t, "0010 LOOP\n0020   PRINT 1\n0030 ENDLOOP", Format(lines))
+}
+
 func TestFormatIndentsAndKeywords(t *testing.T) {
 	lines, err := program.ParseSource(`
 10 if a then

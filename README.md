@@ -41,7 +41,7 @@ Tests: `go test ./...`
 ## Was läuft
 
 - REPL mit Programmspeicher: Zeilen 1–9999 ablegen, ersetzen, löschen; Direktmodus ohne Nummer
-- Kommandos: `LOAD`, `SAVE`, `LIST` (Bereich, Prozedur, Datei), `RUN`, `NEW`, `DEL`, `RENUM`, `AUTO`, `SCAN`, `CON`, `EXIT`
+- Kommandos: `LOAD`, `SAVE`, `LIST` (Bereich, Prozedur, Datei), `RUN`, `NEW`, `DEL`, `RENUM`/`RENUMBER`, `EDIT`, `AUTO`, `SCAN`, `CON`, `EXIT`/`QUIT`, `TRACE`, `PAGE`, `CURSOR`
 - Ausdrücke, Variablen (`a`, `n#`, `s$`), `PRINT` (inkl. `ZONE`, `TAB`, `PRINT USING`), mehrere Anweisungen je Zeile mit `;`
 - Steuerung: `IF`/`ELIF`/`ELSE`, `FOR`/`DOWNTO`, `WHILE`, `REPEAT`, `CASE`, `STOP`/`END`
 - `PROC`/`FUNC` mit `REF`, `CLOSED`, `IMPORT`; `DIM`, `INPUT`, `DATA`/`READ`/`RESTORE`, `GOTO`

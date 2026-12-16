@@ -4,10 +4,12 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/willie68/gocomal/internal/runtime"
 )
 
 func session(t *testing.T) (*Session, *bytes.Buffer) {
@@ -295,6 +297,137 @@ func TestLoadDeviceNumberAndCommands(t *testing.T) {
 	assert.True(t, quit)
 
 	_, err = s.ExecuteLine("LOAD")
+	require.NoError(t, err)
+	buf.Reset()
+	_, err = s.ExecuteLine("RUN")
+	require.NoError(t, err)
+	assert.Equal(t, "1\n", buf.String())
+
+	fresh, _ := session(t)
+	_, err = fresh.ExecuteLine("LOAD")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "Dateiname fehlt")
+	_, err = fresh.ExecuteLine("SAVE")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "Dateiname fehlt")
+}
+
+func TestEnv(t *testing.T) {
+	s, buf := session(t)
+	_, err := s.ExecuteLine("10 PRINT \"main\"")
+	require.NoError(t, err)
+	_, err = s.ExecuteLine("ENV other")
+	require.NoError(t, err)
+	_, err = s.ExecuteLine("10 PRINT \"other\"")
+	require.NoError(t, err)
+	buf.Reset()
+	_, err = s.ExecuteLine("RUN")
+	require.NoError(t, err)
+	assert.Equal(t, "other\n", buf.String())
+	_, err = s.ExecuteLine("ENV main")
+	require.NoError(t, err)
+	buf.Reset()
+	_, err = s.ExecuteLine("RUN")
+	require.NoError(t, err)
+	assert.Equal(t, "main\n", buf.String())
+	buf.Reset()
+	_, err = s.ExecuteLine("ENV")
+	require.NoError(t, err)
+	assert.Equal(t, "* MAIN\n  OTHER\n", buf.String())
+}
+
+func TestQuitRenumberEditAndListStop(t *testing.T) {
+	s, _ := session(t)
+	quit, err := s.ExecuteLine("QUIT")
+	require.NoError(t, err)
+	assert.True(t, quit)
+
+	s, buf := session(t)
+	for _, ln := range []string{"10 PRINT 1", "20 PRINT 2", "30 PRINT 3"} {
+		_, err := s.ExecuteLine(ln)
+		require.NoError(t, err)
+	}
+	_, err = s.ExecuteLine("RENUMBER 100,10")
+	require.NoError(t, err)
+	buf.Reset()
+	_, err = s.ExecuteLine("LIST")
+	require.NoError(t, err)
+	assert.Contains(t, buf.String(), "0100 PRINT 1")
+	assert.Contains(t, buf.String(), "0110 PRINT 2")
+
+	_, err = s.ExecuteLine("10 QUIT")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "nur im Direktmodus")
+
+	s.In = strings.NewReader("110 PRINT 9\n\n")
+	_, err = s.ExecuteLine("EDIT 110-120")
+	require.NoError(t, err)
+	buf.Reset()
+	_, err = s.ExecuteLine("LIST 110-")
+	require.NoError(t, err)
+	assert.Equal(t, "0110 PRINT 9\n0120 PRINT 3\n", buf.String())
+
+	s.In = strings.NewReader("120\n")
+	_, err = s.ExecuteLine("EDIT 120")
+	require.NoError(t, err)
+	buf.Reset()
+	_, err = s.ExecuteLine("LIST")
+	require.NoError(t, err)
+	assert.NotContains(t, buf.String(), "0120")
+
+	out := &stopWriter{}
+	s.Out = out
+	_, err = s.ExecuteLine("LIST")
+	require.NoError(t, err)
+	assert.Contains(t, out.String(), "STOP")
+	assert.NotContains(t, out.String(), "0110")
+}
+
+type stopWriter struct {
+	bytes.Buffer
+	hits int
+}
+
+func (w *stopWriter) Write(p []byte) (int, error) {
+	n, err := w.Buffer.Write(p)
+	w.hits++
+	if w.hits == 1 {
+		runtime.RequestEscape()
+	}
+	return n, err
+}
+
+func TestEnterSaveAndDelete(t *testing.T) {
+	dir := t.TempDir()
+	base := filepath.Join(dir, "base.cml")
+	extra := filepath.Join(dir, "extra.cml")
+	require.NoError(t, os.WriteFile(base, []byte("10 PRINT \"a\"\n20 PRINT \"b\"\n"), 0o644))
+	require.NoError(t, os.WriteFile(extra, []byte("20 PRINT \"c\"\n30 PRINT \"d\"\n"), 0o644))
+
+	s, buf := session(t)
+	_, err := s.ExecuteLine(`LOAD "` + base + `"`)
+	require.NoError(t, err)
+	_, err = s.ExecuteLine(`ENTER "` + extra + `"`)
+	require.NoError(t, err)
+	_, err = s.ExecuteLine("RUN")
+	require.NoError(t, err)
+	assert.Equal(t, "a\nc\nd\n", buf.String())
+
+	_, err = s.ExecuteLine("10 PRINT \"z\"")
+	require.NoError(t, err)
+	_, err = s.ExecuteLine("SAVE")
+	require.NoError(t, err)
+	again, buf2 := session(t)
+	_, err = again.ExecuteLine(`LOAD "` + base + `"`)
+	require.NoError(t, err)
+	_, err = again.ExecuteLine("RUN")
+	require.NoError(t, err)
+	assert.Equal(t, "z\nc\nd\n", buf2.String())
+
+	_, err = s.ExecuteLine("DELETE 30")
+	require.NoError(t, err)
+	buf.Reset()
+	_, err = s.ExecuteLine("RUN")
+	require.NoError(t, err)
+	assert.Equal(t, "z\nc\n", buf.String())
 }

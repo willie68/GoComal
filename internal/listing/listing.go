@@ -17,6 +17,7 @@ const (
 	blockFor
 	blockWhile
 	blockRepeat
+	blockLoop
 	blockProc
 	blockCase
 	blockTrap
@@ -109,6 +110,8 @@ func formatLines(lines []program.Line, from, to int) string {
 			level, stack = outdent(stack, blockWhile, level)
 		case *parser.UntilStmt:
 			level, stack = outdent(stack, blockRepeat, level)
+		case *parser.EndLoopStmt:
+			level, stack = outdent(stack, blockLoop, level)
 		case *parser.EndProcStmt:
 			level, stack = outdent(stack, blockProc, level)
 		}
@@ -142,6 +145,8 @@ func formatLines(lines []program.Line, from, to int) string {
 			}
 		case *parser.RepeatStmt:
 			stack = append(stack, blockRepeat)
+		case *parser.LoopStmt:
+			stack = append(stack, blockLoop)
 		case *parser.ProcStmt:
 			stack = append(stack, blockProc)
 		}

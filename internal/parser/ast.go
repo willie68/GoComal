@@ -35,9 +35,11 @@ type Substr struct {
 	End   Expr
 }
 
+// AssignStmt weist zu. Op ist := (auch für =), :+ oder :-.
 type AssignStmt struct {
 	Target LValue
 	Expr   Expr
+	Op     tokenizer.Kind
 }
 
 type CallStmt struct {
@@ -47,18 +49,25 @@ type CallStmt struct {
 
 // Param ist ein PROC- oder FUNC-Parameter. Array meint name().
 type Param struct {
-	Name  string
-	Ref   bool
-	Array bool
+	Name     string
+	Ref      bool
+	Array    bool
+	NamePass bool
+	Proc     bool
+	Func     bool
 }
 
 type ProcStmt struct {
-	Name   string
-	Params []Param
-	IsFunc bool
-	Closed bool
-	After  int
-	End    int
+	Name    string
+	Params  []Param
+	IsFunc  bool
+	Closed  bool
+	Listed  bool
+	Static  bool
+	Dynamic bool
+	File    Expr
+	After   int
+	End     int
 }
 
 type ImportItem struct {
@@ -67,7 +76,44 @@ type ImportItem struct {
 }
 
 type ImportStmt struct {
+	From  string
 	Items []ImportItem
+}
+
+type LocalStmt struct {
+	Items []DimItem
+}
+
+// SelectStmt lenkt PRINT oder INPUT auf eine Datei. Ein leerer Name stellt Konsole oder Tastatur wieder her.
+type SelectStmt struct {
+	Input bool
+	File  Expr
+}
+
+// DirStmt listet Verzeichnisnamen. Pattern nil listet das Arbeitsverzeichnis.
+type DirStmt struct {
+	Pattern Expr
+}
+
+// DeleteStmt löscht eine Datei.
+type DeleteStmt struct {
+	Name Expr
+}
+
+// OsStmt gibt den Befehl an das Betriebssystem weiter. PASS ist dasselbe.
+type OsStmt struct {
+	Cmd Expr
+}
+
+// PathStmt ist CHDIR, MKDIR oder RMDIR.
+type PathStmt struct {
+	Op   tokenizer.Kind
+	Path Expr
+}
+
+// UnitStmt setzt das Laufwerk.
+type UnitStmt struct {
+	Name Expr
 }
 
 type EndProcStmt struct {
@@ -206,6 +252,20 @@ type TrapEscStmt struct {
 	On bool
 }
 
+// TraceStmt schaltet die Zeilenverfolgung ein oder aus.
+type TraceStmt struct {
+	On bool
+}
+
+// PageStmt löscht den Bildschirm.
+type PageStmt struct{}
+
+// CursorStmt setzt die Schreibmarke. Col ist die Spalte, Row die Zeile, beide ab 0.
+type CursorStmt struct {
+	Col Expr
+	Row Expr
+}
+
 type HandlerStmt struct {
 	After int
 }
@@ -240,6 +300,22 @@ type EndWhileStmt struct {
 }
 
 type RepeatStmt struct{}
+
+type LoopStmt struct {
+	After int
+}
+
+type EndLoopStmt struct {
+	Head int
+}
+
+// ExitStmt verlässt die nächste LOOP. When fehlt bei einem bloßen EXIT.
+type ExitStmt struct {
+	When Expr
+	Loop int
+}
+
+type NullStmt struct{}
 
 type UntilStmt struct {
 	Cond  Expr
@@ -314,6 +390,9 @@ func (*OtherwiseStmt) stmt() {}
 func (*EndCaseStmt) stmt()   {}
 func (*TrapStmt) stmt()      {}
 func (*TrapEscStmt) stmt()   {}
+func (*TraceStmt) stmt()     {}
+func (*PageStmt) stmt()      {}
+func (*CursorStmt) stmt()    {}
 func (*HandlerStmt) stmt()   {}
 func (*EndTrapStmt) stmt()   {}
 func (*RetryStmt) stmt()     {}
@@ -322,12 +401,23 @@ func (*EndForStmt) stmt()    {}
 func (*WhileStmt) stmt()     {}
 func (*EndWhileStmt) stmt()  {}
 func (*RepeatStmt) stmt()    {}
+func (*LoopStmt) stmt()      {}
+func (*EndLoopStmt) stmt()   {}
+func (*ExitStmt) stmt()      {}
+func (*NullStmt) stmt()      {}
 func (*UntilStmt) stmt()     {}
 func (*StopStmt) stmt()      {}
 func (*EndStmt) stmt()       {}
 func (*CallStmt) stmt()      {}
 func (*ProcStmt) stmt()      {}
 func (*ImportStmt) stmt()    {}
+func (*LocalStmt) stmt()     {}
+func (*SelectStmt) stmt()    {}
+func (*DirStmt) stmt()       {}
+func (*DeleteStmt) stmt()    {}
+func (*OsStmt) stmt()        {}
+func (*PathStmt) stmt()      {}
+func (*UnitStmt) stmt()      {}
 func (*EndProcStmt) stmt()   {}
 func (*ReturnStmt) stmt()    {}
 func (*DimStmt) stmt()       {}

@@ -1,0 +1,4 @@
+0010 // OpenComal-Satz: INPUT mit Prompt
+0020 INPUT "Name: ": n$, a#
+0030 PRINT n$
+0040 PRINT a#

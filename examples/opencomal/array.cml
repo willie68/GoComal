@@ -1,0 +1,19 @@
+0010 // OpenComal-Satz: DIM, Teilzeichenkette, DATA, RESTORE
+0020 DIM reeks(-1:1), s$ OF 5
+0030 reeks(-1):=7
+0040 PRINT reeks(-1)
+0050 s$:="123456789"
+0060 PRINT s$
+0070 PRINT s$(2:4)
+0080 s$(1:2):="ab"
+0090 PRINT s$
+0100 RESTORE zahlen
+0110 READ a,b
+0120 PRINT a
+0130 PRINT b
+0140 PRINT EOD
+0150 READ c$
+0160 PRINT c$
+0170 PRINT EOD
+0180 zahlen:
+0190 DATA 4,9,"x"

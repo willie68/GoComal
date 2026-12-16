@@ -67,6 +67,7 @@ func standsAlone(st Stmt) bool {
 		*TrapStmt, *HandlerStmt, *EndTrapStmt,
 		*EndForStmt, *EndWhileStmt,
 		*RepeatStmt, *UntilStmt,
+		*LoopStmt, *EndLoopStmt,
 		*ProcStmt, *EndProcStmt:
 		return true
 	default:
@@ -127,6 +128,14 @@ func (p *parser) statement() (Stmt, error) {
 		return &EndCaseStmt{}, nil
 	case tokenizer.Trap:
 		return p.trapHead()
+	case tokenizer.Trace:
+		return p.traceStmt()
+	case tokenizer.Page:
+		return p.pageStmt()
+	case tokenizer.Cursor:
+		return p.cursorStmt()
+	case tokenizer.Quit, tokenizer.Renumber, tokenizer.Edit:
+		return nil, fmt.Errorf("%s nur im Direktmodus", p.peek().Text)
 	case tokenizer.Handler:
 		p.advance()
 		return &HandlerStmt{After: -1}, nil
@@ -150,6 +159,17 @@ func (p *parser) statement() (Stmt, error) {
 		return &RepeatStmt{}, nil
 	case tokenizer.Until:
 		return p.untilStmt()
+	case tokenizer.Loop:
+		p.advance()
+		return &LoopStmt{After: -1}, nil
+	case tokenizer.EndLoop:
+		p.advance()
+		return &EndLoopStmt{Head: -1}, nil
+	case tokenizer.Exit:
+		return p.exitStmt()
+	case tokenizer.Null:
+		p.advance()
+		return &NullStmt{}, nil
 	case tokenizer.Stop:
 		return p.stopStmt()
 	case tokenizer.End:
@@ -165,8 +185,22 @@ func (p *parser) statement() (Stmt, error) {
 		return p.endProcStmt(true)
 	case tokenizer.Return:
 		return p.returnStmt()
-	case tokenizer.Import:
+	case tokenizer.Import, tokenizer.Global:
 		return p.importStmt()
+	case tokenizer.Local:
+		return p.localStmt()
+	case tokenizer.Select:
+		return p.selectStmt()
+	case tokenizer.Dir:
+		return p.dirStmt()
+	case tokenizer.Del, tokenizer.Delete:
+		return p.deleteStmt()
+	case tokenizer.Os, tokenizer.Pass:
+		return p.osStmt()
+	case tokenizer.Chdir, tokenizer.Mkdir, tokenizer.Rmdir:
+		return p.pathStmt()
+	case tokenizer.Unit:
+		return p.unitStmt()
 	case tokenizer.Exec:
 		return p.execStmt()
 	case tokenizer.Dim:
@@ -221,7 +255,7 @@ func keywordText(k tokenizer.Kind) (string, bool) {
 	switch k {
 	case tokenizer.Num, tokenizer.Str, tokenizer.Ident, tokenizer.EOF,
 		tokenizer.Plus, tokenizer.Minus, tokenizer.Star, tokenizer.Slash, tokenizer.Power,
-		tokenizer.Assign, tokenizer.Eq, tokenizer.Lt, tokenizer.Le, tokenizer.Gt, tokenizer.Ge, tokenizer.Ne,
+		tokenizer.Assign, tokenizer.AssignPlus, tokenizer.AssignMinus, tokenizer.Eq, tokenizer.Lt, tokenizer.Le, tokenizer.Gt, tokenizer.Ge, tokenizer.Ne,
 		tokenizer.LParen, tokenizer.RParen, tokenizer.Comma, tokenizer.Semi, tokenizer.Colon:
 		return "", false
 	default:
@@ -239,13 +273,13 @@ func (p *parser) nameStmt() (Stmt, error) {
 	if err != nil {
 		return nil, err
 	}
-	if p.peek().Kind == tokenizer.Assign || p.peek().Kind == tokenizer.Eq {
+	if op, ok := assignOp(p.peek().Kind); ok {
 		p.advance()
 		expr, err := p.expr()
 		if err != nil {
 			return nil, err
 		}
-		return &AssignStmt{Target: lv, Expr: expr}, nil
+		return &AssignStmt{Target: lv, Expr: expr, Op: op}, nil
 	}
 	if lv.Sub != nil {
 		return nil, fmt.Errorf("Zuweisung erwartet")
@@ -373,26 +407,20 @@ func (p *parser) procStmt(isFunc bool) (Stmt, error) {
 	}
 	st := &ProcStmt{Name: p.advance().Text, IsFunc: isFunc, After: -1, End: -1}
 	if p.peek().Kind == tokenizer.LParen {
+		st.Listed = true
 		p.advance()
 		if p.peek().Kind != tokenizer.RParen {
+			seen := map[string]bool{}
 			for {
-				par := Param{}
-				if p.peek().Kind == tokenizer.Ref {
-					p.advance()
-					par.Ref = true
+				par, err := p.param()
+				if err != nil {
+					return nil, err
 				}
-				if p.peek().Kind != tokenizer.Ident {
-					return nil, fmt.Errorf("Parameter erwartet")
+				key := strings.ToUpper(par.Name)
+				if seen[key] {
+					return nil, fmt.Errorf("Parameter %s doppelt", key)
 				}
-				par.Name = p.advance().Text
-				if p.peek().Kind == tokenizer.LParen {
-					p.advance()
-					if p.peek().Kind != tokenizer.RParen {
-						return nil, fmt.Errorf(") erwartet")
-					}
-					p.advance()
-					par.Array = true
-				}
+				seen[key] = true
 				st.Params = append(st.Params, par)
 				if p.peek().Kind != tokenizer.Comma {
 					break
@@ -409,15 +437,89 @@ func (p *parser) procStmt(isFunc bool) (Stmt, error) {
 		p.advance()
 		st.Closed = true
 	}
+	if err := p.externalTail(st); err != nil {
+		return nil, err
+	}
 	return st, nil
+}
+
+func (p *parser) param() (Param, error) {
+	par := Param{}
+	switch p.peek().Kind {
+	case tokenizer.Ref:
+		p.advance()
+		par.Ref = true
+	case tokenizer.Name:
+		p.advance()
+		par.NamePass = true
+	case tokenizer.Proc:
+		p.advance()
+		par.Proc = true
+	case tokenizer.Func:
+		p.advance()
+		par.Func = true
+	}
+	if p.peek().Kind != tokenizer.Ident {
+		return Param{}, fmt.Errorf("Parameter erwartet")
+	}
+	par.Name = p.advance().Text
+	if p.peek().Kind == tokenizer.LParen {
+		if par.NamePass {
+			return Param{}, fmt.Errorf("NAME ohne ()")
+		}
+		if par.Proc || par.Func {
+			return Param{}, fmt.Errorf("Prozedur ohne ()")
+		}
+		p.advance()
+		if p.peek().Kind != tokenizer.RParen {
+			return Param{}, fmt.Errorf(") erwartet")
+		}
+		p.advance()
+		par.Array = true
+	}
+	return par, nil
+}
+
+func (p *parser) externalTail(st *ProcStmt) error {
+	switch p.peek().Kind {
+	case tokenizer.Static:
+		p.advance()
+		st.Static = true
+	case tokenizer.Dynamic:
+		p.advance()
+		st.Dynamic = true
+	}
+	if st.Static || st.Dynamic {
+		if p.peek().Kind != tokenizer.External {
+			word := "STATIC"
+			if st.Dynamic {
+				word = "DYNAMIC"
+			}
+			return fmt.Errorf("%s nur zusammen mit EXTERNAL", word)
+		}
+	}
+	if p.peek().Kind != tokenizer.External {
+		return nil
+	}
+	p.advance()
+	e, err := p.expr()
+	if err != nil {
+		return err
+	}
+	st.File = e
+	return nil
 }
 
 func (p *parser) importStmt() (Stmt, error) {
 	p.advance()
+	st := &ImportStmt{}
+	if p.peek().Kind == tokenizer.Ident && p.pos+1 < len(p.tok) && p.tok[p.pos+1].Kind == tokenizer.Colon {
+		st.From = p.advance().Text
+		p.advance()
+	}
 	if p.peek().Kind == tokenizer.EOF {
 		return nil, fmt.Errorf("Name erwartet")
 	}
-	st := &ImportStmt{}
 	for {
 		if p.peek().Kind != tokenizer.Ident {
 			return nil, fmt.Errorf("Name erwartet")
@@ -438,6 +540,75 @@ func (p *parser) importStmt() (Stmt, error) {
 		p.advance()
 	}
 	return st, nil
+}
+
+func (p *parser) selectStmt() (Stmt, error) {
+	p.advance()
+	st := &SelectStmt{}
+	switch p.peek().Kind {
+	case tokenizer.Input:
+		st.Input = true
+	case tokenizer.Output:
+	default:
+		return nil, fmt.Errorf("INPUT oder OUTPUT erwartet")
+	}
+	p.advance()
+	e, err := p.expr()
+	if err != nil {
+		return nil, err
+	}
+	st.File = e
+	return st, nil
+}
+
+func (p *parser) dirStmt() (Stmt, error) {
+	p.advance()
+	st := &DirStmt{}
+	if !p.more() {
+		return st, nil
+	}
+	e, err := p.expr()
+	if err != nil {
+		return nil, err
+	}
+	st.Pattern = e
+	return st, nil
+}
+
+func (p *parser) deleteStmt() (Stmt, error) {
+	p.advance()
+	e, err := p.expr()
+	if err != nil {
+		return nil, err
+	}
+	return &DeleteStmt{Name: e}, nil
+}
+
+func (p *parser) osStmt() (Stmt, error) {
+	p.advance()
+	e, err := p.expr()
+	if err != nil {
+		return nil, err
+	}
+	return &OsStmt{Cmd: e}, nil
+}
+
+func (p *parser) pathStmt() (Stmt, error) {
+	op := p.advance().Kind
+	e, err := p.expr()
+	if err != nil {
+		return nil, err
+	}
+	return &PathStmt{Op: op, Path: e}, nil
+}
+
+func (p *parser) unitStmt() (Stmt, error) {
+	p.advance()
+	e, err := p.expr()
+	if err != nil {
+		return nil, err
+	}
+	return &UnitStmt{Name: e}, nil
 }
 
 func (p *parser) endProcStmt(isFunc bool) (Stmt, error) {
@@ -480,25 +651,42 @@ func (p *parser) execStmt() (Stmt, error) {
 
 func (p *parser) dimStmt() (Stmt, error) {
 	p.advance()
-	st := &DimStmt{}
+	items, err := p.dimList(false)
+	if err != nil {
+		return nil, err
+	}
+	return &DimStmt{Items: items}, nil
+}
+
+func (p *parser) localStmt() (Stmt, error) {
+	p.advance()
+	items, err := p.dimList(true)
+	if err != nil {
+		return nil, err
+	}
+	return &LocalStmt{Items: items}, nil
+}
+
+func (p *parser) dimList(bare bool) ([]DimItem, error) {
+	var items []DimItem
 	for {
-		item, err := p.dimItem()
+		item, err := p.dimItem(bare)
 		if err != nil {
 			return nil, err
 		}
-		st.Items = append(st.Items, item)
+		items = append(items, item)
 		if p.peek().Kind != tokenizer.Comma {
 			break
 		}
 		p.advance()
 	}
-	if len(st.Items) == 0 {
+	if len(items) == 0 {
 		return nil, fmt.Errorf("Name erwartet")
 	}
-	return st, nil
+	return items, nil
 }
 
-func (p *parser) dimItem() (DimItem, error) {
+func (p *parser) dimItem(bare bool) (DimItem, error) {
 	if p.peek().Kind != tokenizer.Ident {
 		return DimItem{}, fmt.Errorf("Name erwartet")
 	}
@@ -540,7 +728,7 @@ func (p *parser) dimItem() (DimItem, error) {
 		}
 		item.StrLen = e
 	}
-	if len(item.Bounds) == 0 && item.StrLen == nil {
+	if !bare && len(item.Bounds) == 0 && item.StrLen == nil {
 		return DimItem{}, fmt.Errorf("Dimension erwartet")
 	}
 	return item, nil
@@ -873,12 +1061,28 @@ func identStartsStatement(toks []tokenizer.Token, i int) bool {
 		if i < len(toks) && toks[i].Kind == tokenizer.LParen {
 			i = skipParens(toks, i)
 		}
-		return i < len(toks) && toks[i].Kind == tokenizer.Assign
+		return i < len(toks) && isAssignOp(toks[i].Kind)
 	}
 	if i >= len(toks) {
 		return false
 	}
-	return toks[i].Kind == tokenizer.Assign || toks[i].Kind == tokenizer.Colon
+	return isAssignOp(toks[i].Kind) || toks[i].Kind == tokenizer.Colon
+}
+
+func isAssignOp(k tokenizer.Kind) bool {
+	_, ok := assignOp(k)
+	return ok
+}
+
+func assignOp(k tokenizer.Kind) (tokenizer.Kind, bool) {
+	switch k {
+	case tokenizer.Assign, tokenizer.Eq:
+		return tokenizer.Assign, true
+	case tokenizer.AssignPlus, tokenizer.AssignMinus:
+		return k, true
+	default:
+		return 0, false
+	}
 }
 
 func skipParens(toks []tokenizer.Token, i int) int {
@@ -902,10 +1106,10 @@ func canStartPrintItem(k tokenizer.Kind) bool {
 	case tokenizer.Num, tokenizer.Str, tokenizer.Ident, tokenizer.LParen,
 		tokenizer.Plus, tokenizer.Minus, tokenizer.Not, tokenizer.True, tokenizer.False,
 		tokenizer.Eod, tokenizer.Tab,
-		tokenizer.Abs, tokenizer.Atn, tokenizer.Chr, tokenizer.Cos, tokenizer.Exp,
-		tokenizer.IntKw, tokenizer.Len, tokenizer.Log, tokenizer.Ord, tokenizer.Rnd,
-		tokenizer.Sgn, tokenizer.Sin, tokenizer.Sqr, tokenizer.StrFunc, tokenizer.Tan,
-		tokenizer.Val, tokenizer.ErrText, tokenizer.ErrLine, tokenizer.EofKw:
+		tokenizer.Abs, tokenizer.Acs, tokenizer.Asn, tokenizer.Atn, tokenizer.Chr, tokenizer.Cos, tokenizer.Deg, tokenizer.Exp,
+		tokenizer.Frac, tokenizer.IntKw, tokenizer.Len, tokenizer.Ln, tokenizer.Log, tokenizer.Ord, tokenizer.Pi, tokenizer.Rad, tokenizer.Rnd,
+		tokenizer.Round, tokenizer.Sgn, tokenizer.Sin, tokenizer.Spc, tokenizer.Sqr, tokenizer.StrFunc, tokenizer.Tan,
+		tokenizer.Val, tokenizer.Err, tokenizer.ErrText, tokenizer.ErrLine, tokenizer.EofKw, tokenizer.DirStr, tokenizer.UnitStr:
 		return true
 	default:
 		return false
@@ -933,6 +1137,18 @@ func (p *parser) printItem() (Expr, bool, error) {
 	return e, true, nil
 }
 
+// Eine Kurzform darf keinen mehrzeiligen Block öffnen oder schließen.
+func (p *parser) inlineBody() (Stmt, error) {
+	body, err := p.statement()
+	if err != nil {
+		return nil, err
+	}
+	if standsAlone(body) {
+		return nil, fmt.Errorf("Strukturanweisung muss allein auf der Zeile stehen")
+	}
+	return body, nil
+}
+
 func (p *parser) ifStmt() (Stmt, error) {
 	p.advance()
 	cond, err := p.expr()
@@ -944,7 +1160,7 @@ func (p *parser) ifStmt() (Stmt, error) {
 	}
 	st := &IfStmt{Cond: cond, Next: -1, After: -1}
 	if p.peek().Kind != tokenizer.EOF {
-		body, err := p.statement()
+		body, err := p.inlineBody()
 		if err != nil {
 			return nil, err
 		}
@@ -1056,7 +1272,7 @@ func (p *parser) forStmt() (Stmt, error) {
 		p.advance()
 	}
 	if p.peek().Kind != tokenizer.EOF {
-		body, err := p.statement()
+		body, err := p.inlineBody()
 		if err != nil {
 			return nil, err
 		}
@@ -1085,13 +1301,54 @@ func (p *parser) whileStmt() (Stmt, error) {
 	}
 	st := &WhileStmt{Cond: cond, After: -1}
 	if p.peek().Kind != tokenizer.EOF {
-		body, err := p.statement()
+		body, err := p.inlineBody()
 		if err != nil {
 			return nil, err
 		}
 		st.Body = body
 	}
 	return st, nil
+}
+
+func (p *parser) traceStmt() (Stmt, error) {
+	p.advance()
+	t := p.peek()
+	if t.Kind != tokenizer.Ident || (t.Text != "ON" && t.Text != "OFF") {
+		return nil, fmt.Errorf("ON oder OFF erwartet")
+	}
+	p.advance()
+	if p.more() {
+		return nil, p.unexpected()
+	}
+	return &TraceStmt{On: t.Text == "ON"}, nil
+}
+
+func (p *parser) pageStmt() (Stmt, error) {
+	p.advance()
+	if p.more() {
+		return nil, p.unexpected()
+	}
+	return &PageStmt{}, nil
+}
+
+func (p *parser) cursorStmt() (Stmt, error) {
+	p.advance()
+	col, err := p.expr()
+	if err != nil {
+		return nil, err
+	}
+	if p.peek().Kind != tokenizer.Comma {
+		return nil, fmt.Errorf(", erwartet")
+	}
+	p.advance()
+	row, err := p.expr()
+	if err != nil {
+		return nil, err
+	}
+	if p.more() {
+		return nil, p.unexpected()
+	}
+	return &CursorStmt{Col: col, Row: row}, nil
 }
 
 func (p *parser) trapHead() (Stmt, error) {
@@ -1110,6 +1367,20 @@ func (p *parser) trapHead() (Stmt, error) {
 	default:
 		return nil, fmt.Errorf("+ oder - erwartet")
 	}
+}
+
+func (p *parser) exitStmt() (Stmt, error) {
+	p.advance()
+	st := &ExitStmt{Loop: -1}
+	if p.peek().Kind == tokenizer.When || p.peek().Kind == tokenizer.If {
+		p.advance()
+		cond, err := p.expr()
+		if err != nil {
+			return nil, err
+		}
+		st.When = cond
+	}
+	return st, nil
 }
 
 func (p *parser) untilStmt() (Stmt, error) {
@@ -1156,6 +1427,14 @@ func (p *parser) binary(min int) (Expr, error) {
 			break
 		}
 		op := p.advance().Kind
+		if (op == tokenizer.And || op == tokenizer.Or) && p.peek().Kind == tokenizer.Then {
+			p.advance()
+			if op == tokenizer.And {
+				op = tokenizer.AndThen
+			} else {
+				op = tokenizer.OrThen
+			}
+		}
 		nextMin := pr + 1
 		if op == tokenizer.Power {
 			nextMin = pr
@@ -1193,7 +1472,7 @@ func (p *parser) unary() (Expr, error) {
 
 func (p *parser) builtin(op tokenizer.Kind) (Expr, error) {
 	p.advance()
-	if (op == tokenizer.Rnd || op == tokenizer.ErrText || op == tokenizer.ErrLine) && p.peek().Kind != tokenizer.LParen {
+	if (op == tokenizer.Rnd || op == tokenizer.ErrText || op == tokenizer.ErrLine || op == tokenizer.Pi || op == tokenizer.Err || op == tokenizer.DirStr || op == tokenizer.UnitStr) && p.peek().Kind != tokenizer.LParen {
 		return &BuiltinExpr{Op: op}, nil
 	}
 	if p.peek().Kind != tokenizer.LParen {
@@ -1209,7 +1488,7 @@ func (p *parser) builtin(op tokenizer.Kind) (Expr, error) {
 		if n > 2 {
 			return nil, fmt.Errorf("RND: zu viele Argumente")
 		}
-	case tokenizer.ErrText, tokenizer.ErrLine:
+	case tokenizer.ErrText, tokenizer.ErrLine, tokenizer.Pi, tokenizer.Err, tokenizer.DirStr, tokenizer.UnitStr:
 		if n != 0 {
 			return nil, fmt.Errorf("%s: kein Argument erwartet", op.String())
 		}
@@ -1239,10 +1518,10 @@ func (p *parser) primary() (Expr, error) {
 	case tokenizer.Eod:
 		p.advance()
 		return &EodExpr{}, nil
-	case tokenizer.Abs, tokenizer.Atn, tokenizer.Chr, tokenizer.Cos, tokenizer.Exp,
-		tokenizer.IntKw, tokenizer.Len, tokenizer.Log, tokenizer.Ord, tokenizer.Rnd,
-		tokenizer.Sgn, tokenizer.Sin, tokenizer.Sqr, tokenizer.StrFunc, tokenizer.Tan,
-		tokenizer.Val, tokenizer.ErrText, tokenizer.ErrLine, tokenizer.EofKw:
+	case tokenizer.Abs, tokenizer.Acs, tokenizer.Asn, tokenizer.Atn, tokenizer.Chr, tokenizer.Cos, tokenizer.Deg, tokenizer.Exp,
+		tokenizer.Frac, tokenizer.IntKw, tokenizer.Len, tokenizer.Ln, tokenizer.Log, tokenizer.Ord, tokenizer.Pi, tokenizer.Rad, tokenizer.Rnd,
+		tokenizer.Round, tokenizer.Sgn, tokenizer.Sin, tokenizer.Spc, tokenizer.Sqr, tokenizer.StrFunc, tokenizer.Tan,
+		tokenizer.Val, tokenizer.Err, tokenizer.ErrText, tokenizer.ErrLine, tokenizer.EofKw, tokenizer.DirStr, tokenizer.UnitStr:
 		return p.builtin(t.Kind)
 	case tokenizer.Ident:
 		name := p.advance().Text
@@ -1305,9 +1584,9 @@ func numberLit(text string) (Expr, error) {
 
 func prec(k tokenizer.Kind) int {
 	switch k {
-	case tokenizer.Or:
+	case tokenizer.Or, tokenizer.OrThen, tokenizer.Eor:
 		return 1
-	case tokenizer.And:
+	case tokenizer.And, tokenizer.AndThen:
 		return 2
 	case tokenizer.Eq, tokenizer.Ne, tokenizer.Lt, tokenizer.Gt, tokenizer.Le, tokenizer.Ge, tokenizer.In:
 		return 3

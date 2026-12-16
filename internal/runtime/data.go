@@ -2,14 +2,40 @@ package runtime
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
+	"sync/atomic"
 
 	"github.com/willie68/gocomal/internal/parser"
+	"github.com/willie68/gocomal/internal/tokenizer"
 )
 
+func (m *machine) doAssign(s *parser.AssignStmt) error {
+	v, err := m.eval(s.Expr)
+	if err != nil {
+		return err
+	}
+	if s.Op == tokenizer.Assign || s.Op == 0 {
+		return m.assign(s.Target, v)
+	}
+	return m.update(s.Target, func(cur Value) (Value, error) {
+		if s.Op == tokenizer.AssignMinus && (cur.Kind == valStr || v.Kind == valStr) {
+			return Value{}, fmt.Errorf("Zahl erwartet")
+		}
+		op := tokenizer.Plus
+		if s.Op == tokenizer.AssignMinus {
+			op = tokenizer.Minus
+		}
+		return applyBinary(op, cur, v)
+	})
+}
+
 func (m *machine) assign(lv parser.LValue, v Value) error {
+	if err := m.rejectNameWrite(lv.Name); err != nil {
+		return err
+	}
 	if lv.Sub != nil {
 		return m.assignSubstr(lv, v)
 	}
@@ -20,7 +46,116 @@ func (m *machine) assign(lv parser.LValue, v Value) error {
 		}
 		return m.env.setIndex(lv.Name, ix, v)
 	}
+	if s, ok := m.wholeArray(lv); ok {
+		return fillArray(lv.Name, s, v)
+	}
 	return m.env.Set(lv.Name, v)
+}
+
+func (m *machine) update(lv parser.LValue, fn func(Value) (Value, error)) error {
+	if err := m.rejectNameWrite(lv.Name); err != nil {
+		return err
+	}
+	if lv.Sub != nil {
+		var ix []int
+		if len(lv.Index) > 0 {
+			var err error
+			ix, err = m.intArgs(lv.Index)
+			if err != nil {
+				return err
+			}
+		}
+		cur, err := m.substr(lv.Name, ix, lv.Sub.Start, lv.Sub.End)
+		if err != nil {
+			return err
+		}
+		next, err := fn(cur)
+		if err != nil {
+			return err
+		}
+		return m.assignSubstr(lv, next)
+	}
+	if len(lv.Index) > 0 {
+		ix, err := m.intArgs(lv.Index)
+		if err != nil {
+			return err
+		}
+		cur, err := m.env.getIndex(lv.Name, ix)
+		if err != nil {
+			return err
+		}
+		next, err := fn(cur)
+		if err != nil {
+			return err
+		}
+		return m.env.setIndex(lv.Name, ix, next)
+	}
+	if s, ok := m.wholeArray(lv); ok {
+		for i, cur := range s.arr.elems {
+			next, err := fn(cur)
+			if err != nil {
+				return err
+			}
+			val, err := coerceLimit(strings.ToUpper(lv.Name), next, arrayLimit(s))
+			if err != nil {
+				return err
+			}
+			s.arr.elems[i] = val
+		}
+		return nil
+	}
+	cur, err := m.env.Get(lv.Name)
+	if err != nil {
+		return err
+	}
+	next, err := fn(cur)
+	if err != nil {
+		return err
+	}
+	return m.env.Set(lv.Name, next)
+}
+
+func (m *machine) wholeArray(lv parser.LValue) (*slot, bool) {
+	if lv.Sub != nil || len(lv.Index) > 0 {
+		return nil, false
+	}
+	s, ok := m.env.find(strings.ToUpper(lv.Name))
+	if !ok || s.arr == nil {
+		return nil, false
+	}
+	return s, true
+}
+
+func arrayLimit(s *slot) int {
+	if s.maxStr <= 0 {
+		return maxStr
+	}
+	return s.maxStr
+}
+
+func fillArray(name string, s *slot, v Value) error {
+	val, err := coerceLimit(strings.ToUpper(name), v, arrayLimit(s))
+	if err != nil {
+		return err
+	}
+	for i := range s.arr.elems {
+		s.arr.elems[i] = val
+	}
+	return nil
+}
+
+func (m *machine) rejectNameWrite(name string) error {
+	s, ok := m.env.find(strings.ToUpper(name))
+	if !ok || s.nameExpr == nil {
+		return nil
+	}
+	return fmt.Errorf("%s ist ein NAME-Parameter", strings.ToUpper(name))
+}
+
+func (m *machine) doLocal(s *parser.LocalStmt) error {
+	m.definingLocal = true
+	defer func() { m.definingLocal = false }()
+	return m.doDim(&parser.DimStmt{Items: s.Items})
 }
 
 func (m *machine) doDim(s *parser.DimStmt) error {
@@ -45,6 +180,16 @@ func (m *machine) doDim(s *parser.DimStmt) error {
 			limit = n
 		}
 		if len(item.Bounds) == 0 {
+			if m.definingLocal && item.StrLen == nil && !strings.HasSuffix(name, "$") {
+				slot := &slot{val: zeroVal(name), maxStr: maxStr}
+				if shared != nil {
+					*shared = *slot
+				} else {
+					dest.vars[name] = slot
+				}
+				m.noteLocal(name)
+				continue
+			}
 			if !strings.HasSuffix(name, "$") {
 				return fmt.Errorf("%s: Zeichenkette erwartet", name)
 			}
@@ -54,6 +199,7 @@ func (m *machine) doDim(s *parser.DimStmt) error {
 			} else {
 				dest.vars[name] = slot
 			}
+			m.noteLocal(name)
 			continue
 		}
 		dims := make([]bound, len(item.Bounds))
@@ -91,11 +237,28 @@ func (m *machine) doDim(s *parser.DimStmt) error {
 		} else {
 			dest.vars[name] = slot
 		}
+		m.noteLocal(name)
 	}
 	return nil
 }
 
+func (m *machine) noteLocal(name string) {
+	if !m.definingLocal {
+		return
+	}
+	if m.env.local == nil {
+		m.env.local = map[string]bool{}
+	}
+	m.env.local[name] = true
+}
+
 func (m *machine) dimPlace(name string) (*Env, *slot) {
+	if m.definingLocal {
+		if s, ok := m.env.vars[name]; ok && m.env.local[name] {
+			return m.env, s
+		}
+		return m.env, nil
+	}
 	if m.env.local[name] {
 		return m.env, m.env.vars[name]
 	}
@@ -153,10 +316,16 @@ func (m *machine) doInput(s *parser.InputStmt) error {
 
 func (m *machine) doRead(s *parser.ReadStmt) error {
 	for _, lv := range s.Vars {
-		if m.dataPos >= len(m.data) {
+		if arr, ok := m.wholeArray(lv); ok {
+			if err := m.readArray(lv.Name, arr); err != nil {
+				return err
+			}
+			continue
+		}
+		if m.dataPos >= len(m.main.data) {
 			return fmt.Errorf("keine weiteren Daten")
 		}
-		v, err := m.eval(m.data[m.dataPos])
+		v, err := m.eval(m.main.data[m.dataPos])
 		m.dataPos++
 		if err != nil {
 			return err
@@ -168,9 +337,33 @@ func (m *machine) doRead(s *parser.ReadStmt) error {
 	return nil
 }
 
+func (m *machine) readArray(name string, s *slot) error {
+	name = strings.ToUpper(name)
+	limit := arrayLimit(s)
+	for i := range s.arr.elems {
+		if m.dataPos >= len(m.main.data) {
+			return fmt.Errorf("keine weiteren Daten")
+		}
+		v, err := m.eval(m.main.data[m.dataPos])
+		m.dataPos++
+		if err != nil {
+			return err
+		}
+		val, err := coerceLimit(name, v, limit)
+		if err != nil {
+			return err
+		}
+		s.arr.elems[i] = val
+	}
+	return nil
+}
+
 func (m *machine) readLine() (string, error) {
 	if m.in == nil {
 		return "", fmt.Errorf("keine Eingabe")
+	}
+	if m.escapeHit() {
+		return "", errEscape
 	}
 	if m.reader == nil {
 		if br, ok := m.in.(*bufio.Reader); ok {
@@ -179,12 +372,28 @@ func (m *machine) readLine() (string, error) {
 			m.reader = bufio.NewReader(m.in)
 		}
 	}
-	line, err := m.reader.ReadString('\n')
-	line = strings.TrimRight(line, "\r\n")
+	line, err := readInterruptible(m.reader, m.in, m.inputStop)
+	if errors.Is(err, errInterrupted) {
+		if !m.escapeHit() {
+			fmt.Fprintln(m.out, "STOP")
+		}
+		return "", errEscape
+	}
 	if err != nil && line == "" {
 		return "", fmt.Errorf("Eingabeende")
 	}
 	return line, nil
+}
+
+func (m *machine) inputStop() bool {
+	if atomic.LoadInt32(&escapeReq) == 0 {
+		return false
+	}
+	if !m.escOn {
+		atomic.StoreInt32(&escapeReq, 0)
+		return false
+	}
+	return true
 }
 
 func splitFields(s string) []string {
@@ -308,6 +517,16 @@ func (m *machine) loadString(name string, ix []int) (string, int, error) {
 		limit = maxStr
 	}
 	if ix == nil {
+		if s.nameExpr != nil {
+			v, err := m.evalName(s)
+			if err != nil {
+				return "", 0, err
+			}
+			if v.Kind != valStr {
+				return "", 0, fmt.Errorf("%s: Zeichenkette erwartet", name)
+			}
+			return v.Str, limit, nil
+		}
 		if s.arr != nil {
 			return "", 0, fmt.Errorf("%s: Index fehlt", name)
 		}

@@ -6,44 +6,42 @@ import (
 	"io"
 
 	"github.com/willie68/gocomal/internal/parser"
-	"github.com/willie68/gocomal/internal/program"
 )
 
 type callFrame struct {
-	env    *Env
-	fors   []forFrame
-	jump   bool
-	proc   *procInfo
-	ret    Value
-	hasRet bool
-	retPC  int
+	env     *Env
+	fors    []forFrame
+	cases   []caseFrame
+	traps   []trapFrame
+	jump    bool
+	modules map[*procInfo]*procInfo
+	ret     Value
+	hasRet  bool
+	retPC   int
 }
 
 type trapFrame struct {
 	handler  int
 	after    int
 	body     int
-	depth    int
 	handling bool
 }
 
 type continuation struct {
 	pc      int
-	lines   []program.Line
-	stmts   []parser.Stmt
-	procs   map[string]procInfo
-	data    []parser.Expr
+	main    *programImage
+	modules map[*procInfo]*procInfo
 	dataPos int
 	env     *Env
 	fors    []forFrame
 	cases   []caseFrame
 	traps   []trapFrame
 	calls   []callFrame
-	proc    *procInfo
 	jump    bool
 	col     int
 	errText string
 	errLine int
+	errCode int
 	escOn   bool
 }
 
@@ -62,28 +60,45 @@ func (m *machine) noteStop(pc int) {
 }
 
 func (m *machine) popCall() int {
-	fr := m.calls[len(m.calls)-1]
-	m.calls = m.calls[:len(m.calls)-1]
+	last := len(m.calls) - 1
+	fr := m.calls[last]
+	m.calls[last] = callFrame{}
+	m.calls = m.calls[:last]
 	m.env = fr.env
 	m.fors = fr.fors
+	m.cases = fr.cases
+	m.traps = fr.traps
 	m.jump = fr.jump
-	m.proc = fr.proc
+	m.modules = fr.modules
 	m.ret = fr.ret
 	m.hasRet = fr.hasRet
+	m.retPC = fr.retPC
 	return fr.retPC
 }
 
-func (m *machine) leaveTraps(pc int) {
+// EXIT, GOTO und Fehler können die Blockenden überspringen. Nur die
+// Zustände der Blöcke behalten, deren Rumpf das Sprungziel enthält.
+func (m *machine) leaveBlocks(pc int) {
+	for len(m.fors) > 0 {
+		top := m.fors[len(m.fors)-1]
+		if pc > top.head && pc < top.after {
+			break
+		}
+		m.fors = m.fors[:len(m.fors)-1]
+	}
+	for len(m.cases) > 0 {
+		top := m.cases[len(m.cases)-1]
+		if pc > top.head && pc < top.after {
+			break
+		}
+		m.cases = m.cases[:len(m.cases)-1]
+	}
 	for len(m.traps) > 0 {
 		top := m.traps[len(m.traps)-1]
-		if top.depth != len(m.calls) {
-			return
+		if pc >= top.body && pc < top.after {
+			break
 		}
-		if pc >= top.after || pc < top.body-1 {
-			m.traps = m.traps[:len(m.traps)-1]
-			continue
-		}
-		return
+		m.traps = m.traps[:len(m.traps)-1]
 	}
 }
 
@@ -91,13 +106,12 @@ func (m *machine) run(pc int) error {
 	disarm := armEscape()
 	defer disarm()
 	clearEscape()
-	for pc >= 0 && pc < len(m.stmts) {
+	for pc >= 0 && pc < len(m.image().stmts) {
 		if m.escapeHit() {
 			m.noteStop(pc)
 			m.saveCont()
 			return nil
 		}
-		m.leaveTraps(pc)
 		next, err := m.execLine(pc)
 		next, err = m.trap(pc, next, err)
 		if errors.Is(err, errReturn) {
@@ -124,16 +138,21 @@ func (m *machine) run(pc int) error {
 				m.env.cont = nil
 				return nil
 			}
-			if !m.paused {
-				m.pauseAt = pc
-				m.paused = true
-			}
-			m.saveCont()
 			var le *lineError
-			if errors.As(err, &le) {
+			if !errors.As(err, &le) {
+				le = &lineError{Line: m.image().lines[pc].Number, Err: err}
+			}
+			// Nach CON gibt es für die unterbrochenen Aufrufe keinen
+			// Go-Aufrufstapel mehr. Den Fehler wie in invoke weiterreichen.
+			for len(m.calls) > 0 && err != nil {
+				pc = m.popCall() - 1
+				next, err = m.trap(pc, pc+1, le)
+			}
+			if err != nil {
+				m.noteStop(pc)
+				m.saveCont()
 				return le
 			}
-			return finish(err, fmt.Sprintf("Laufzeitfehler in %d: ", m.lines[pc].Number))
 		}
 		pc = next
 	}
@@ -153,16 +172,16 @@ func (m *machine) trap(pc, next int, err error) (int, error) {
 	if errors.As(err, &rs) {
 		return next, err
 	}
-	if len(m.traps) == 0 || m.traps[len(m.traps)-1].depth != len(m.calls) {
+	// Ein Fehler im HANDLER gehört zum nächsten äußeren TRAP.
+	for len(m.traps) > 0 && m.traps[len(m.traps)-1].handling {
+		m.traps = m.traps[:len(m.traps)-1]
+	}
+	if len(m.traps) == 0 {
 		return next, err
 	}
 	top := &m.traps[len(m.traps)-1]
-	if top.handling {
-		m.traps = m.traps[:len(m.traps)-1]
-		return next, err
-	}
 	msg := err.Error()
-	line := m.lines[pc].Number
+	line := m.image().lines[pc].Number
 	var le *lineError
 	if errors.As(err, &le) {
 		msg = le.Err.Error()
@@ -170,6 +189,7 @@ func (m *machine) trap(pc, next int, err error) (int, error) {
 	}
 	m.errText = msg
 	m.errLine = line
+	m.errCode = 1
 	if top.handler < 0 {
 		after := top.after
 		m.traps = m.traps[:len(m.traps)-1]
@@ -184,7 +204,7 @@ func (m *machine) execTrap(pc int, s *parser.TrapStmt) (int, error) {
 		return 0, fmt.Errorf("unvollständige Anweisung")
 	}
 	m.traps = append(m.traps, trapFrame{
-		handler: s.Handler, after: s.After, body: pc + 1, depth: len(m.calls),
+		handler: s.Handler, after: s.After, body: pc + 1,
 	})
 	return pc + 1, nil
 }
@@ -222,10 +242,8 @@ func (m *machine) execRetry() (int, error) {
 func (m *machine) saveCont() {
 	c := &continuation{
 		pc:      m.pauseAt,
-		lines:   m.lines,
-		stmts:   m.stmts,
-		procs:   m.procs,
-		data:    m.data,
+		main:    m.main,
+		modules: m.modules,
 		dataPos: m.dataPos,
 		env:     m.env,
 		fors:    append([]forFrame(nil), m.fors...),
@@ -236,11 +254,8 @@ func (m *machine) saveCont() {
 		col:     m.col,
 		errText: m.errText,
 		errLine: m.errLine,
+		errCode: m.errCode,
 		escOn:   m.escOn,
-	}
-	if m.proc != nil {
-		p := *m.proc
-		c.proc = &p
 	}
 	m.env.root().cont = c
 }
@@ -257,10 +272,10 @@ func Continue(env *Env, out io.Writer, in io.Reader) error {
 		out = io.Discard
 	}
 	m := &machine{
-		lines: c.lines, stmts: c.stmts, procs: c.procs, data: c.data, dataPos: c.dataPos,
+		main: c.main, modules: c.modules, dataPos: c.dataPos,
 		env: c.env, fors: c.fors, cases: c.cases, traps: c.traps, calls: c.calls,
-		proc: c.proc, jump: c.jump, col: c.col, errText: c.errText, errLine: c.errLine,
-		escOn: c.escOn, out: out, in: in,
+		jump: c.jump, col: c.col, errText: c.errText, errLine: c.errLine,
+		errCode: c.errCode, escOn: c.escOn, out: out, in: in,
 	}
 	return m.run(c.pc)
 }

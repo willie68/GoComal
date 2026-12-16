@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"os"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -42,35 +43,54 @@ type arrayVal struct {
 }
 
 // slot hält einen skalaren Wert oder ein Feld. maxStr ist die maximale Länge einer Zeichenkette, 0 heißt 40.
+// nameExpr wertet einen NAME-Parameter bei jedem Lesen in nameEnv aus.
 type slot struct {
-	val    Value
-	maxStr int
-	arr    *arrayVal
+	val      Value
+	maxStr   int
+	arr      *arrayVal
+	nameExpr parser.Expr
+	nameEnv  *Env
+	nameFor  string
 }
 
 // Env ist der Variablenraum. Namen liegen in Großschreibung.
-// Parameter einer Prozedur liegen lokal, alles andere im Hauptprogramm.
+// parent folgt der Aufrufkette, lexical der Verschachtelung im Quelltext.
+// name ist der Prozedurname oder "_PROGRAM". routines bindet PROC- und FUNC-Parameter.
 type Env struct {
-	vars   map[string]*slot
-	local  map[string]bool
-	param  map[string]bool
-	parent *Env
-	closed bool
-	zone   int
-	cont   *continuation
-	files  map[int]*comalFile
+	name     string
+	vars     map[string]*slot
+	local    map[string]bool
+	param    map[string]bool
+	routines map[string]routine
+	parent   *Env
+	lexical  *Env
+	proc     *procInfo
+	closed   bool
+	zone     int
+	cont     *continuation
+	files    map[int]*comalFile
+	selIn    *os.File
+	selOut   *os.File
+	unit     string
+	trace    bool
 }
 
 func NewEnv() *Env {
-	return &Env{vars: map[string]*slot{}, closed: true}
+	return &Env{name: "_PROGRAM", vars: map[string]*slot{}, closed: true}
 }
 
 func (e *Env) Clear() {
 	e.vars = map[string]*slot{}
 	e.local = nil
 	e.param = nil
+	e.routines = nil
 	e.parent = nil
+	e.lexical = nil
+	e.proc = nil
 	e.closed = true
+	if e.name == "" {
+		e.name = "_PROGRAM"
+	}
 	e.cont = nil
 	e.CloseFiles()
 }
@@ -113,7 +133,7 @@ func (e *Env) scalar(name string) (*slot, error) {
 // home ist die nächste geschlossene Umgebung. Das Hauptprogramm ist geschlossen.
 func (e *Env) home() *Env {
 	for e != nil && !e.closed {
-		e = e.parent
+		e = e.lexical
 	}
 	return e
 }
@@ -232,7 +252,8 @@ func ExecuteInput(stmt parser.Stmt, env *Env, out io.Writer, in io.Reader) error
 	if out == nil {
 		out = io.Discard
 	}
-	m := &machine{env: env, out: out, in: in, escOn: true}
+	m := &machine{env: env, main: &programImage{}, escOn: true}
+	m.useIO(out, in)
 	disarm := armEscape()
 	defer disarm()
 	clearEscape()
@@ -241,7 +262,10 @@ func ExecuteInput(stmt parser.Stmt, env *Env, out io.Writer, in io.Reader) error
 	if errors.As(err, &gs) {
 		return fmt.Errorf("GOTO nur im Programm")
 	}
-	return finish(err, "")
+	if errors.Is(err, errStop) || errors.Is(err, errEnd) || errors.Is(err, errEscape) {
+		return nil
+	}
+	return err
 }
 
 // Run prüft die Struktur und führt das Programm aus. Die Umgebung wird zu Beginn geleert.
@@ -255,7 +279,7 @@ func Scan(p *program.Program) error {
 	if len(lines) == 0 {
 		return fmt.Errorf("Kein Programm im Speicher")
 	}
-	_, _, err := compile(lines)
+	_, err := compile(lines)
 	return err
 }
 
@@ -272,27 +296,22 @@ func RunInput(p *program.Program, env *Env, out io.Writer, in io.Reader) error {
 	if len(lines) == 0 {
 		return fmt.Errorf("Kein Programm im Speicher")
 	}
-	stmts, img, err := compile(lines)
+	img, err := compile(lines)
 	if err != nil {
 		return err
 	}
-	m := &machine{lines: lines, stmts: stmts, env: env, out: out, in: in, procs: img.procs, data: img.data, escOn: true}
+	m := &machine{main: img, modules: make(map[*procInfo]*procInfo), env: env, escOn: true}
+	m.useIO(out, in)
+	defer env.root().closeSelect()
 	return m.run(0)
 }
 
-func finish(err error, prefix string) error {
-	if err == nil || errors.Is(err, errStop) || errors.Is(err, errEnd) || errors.Is(err, errEscape) {
-		return nil
-	}
-	return fmt.Errorf("%s%s", prefix, err.Error())
-}
-
-func compile(lines []program.Line) ([]parser.Stmt, *programImage, error) {
+func compile(lines []program.Line) (*programImage, error) {
 	stmts := make([]parser.Stmt, len(lines))
 	for i, ln := range lines {
 		toks, err := tokenizer.Tokenize(ln.Source)
 		if err != nil {
-			return nil, nil, fmt.Errorf("Syntaxfehler in %d: %s", ln.Number, err.Error())
+			return nil, fmt.Errorf("Syntaxfehler in %d: %s", ln.Number, err.Error())
 		}
 		if len(toks) > 0 {
 			if _, ok, _ := tokenizer.IsLineNumber(toks[0]); ok {
@@ -301,20 +320,22 @@ func compile(lines []program.Line) ([]parser.Stmt, *programImage, error) {
 		}
 		st, err := parser.Parse(toks)
 		if err != nil {
-			return nil, nil, fmt.Errorf("Syntaxfehler in %d: %s", ln.Number, err.Error())
+			return nil, fmt.Errorf("Syntaxfehler in %d: %s", ln.Number, err.Error())
 		}
 		stmts[i] = st
 	}
-	img := &programImage{}
-	if err := link(lines, stmts, img); err != nil {
-		return nil, nil, err
+	img := &programImage{lines: lines, stmts: stmts}
+	if err := link(img); err != nil {
+		return nil, err
 	}
-	return stmts, img, nil
+	return img, nil
 }
 
 type caseFrame struct {
 	val       Value
 	searching bool
+	head      int
+	after     int
 }
 
 type forFrame struct {
@@ -341,30 +362,38 @@ type gotoSignal struct {
 func (g *gotoSignal) Error() string { return "GOTO" }
 
 type machine struct {
-	lines   []program.Line
-	stmts   []parser.Stmt
-	env     *Env
-	out     io.Writer
-	in      io.Reader
-	col     int
-	reader  *bufio.Reader
-	jump    bool
-	cases   []caseFrame
-	fors    []forFrame
-	procs   map[string]procInfo
-	data    []parser.Expr
-	dataPos int
-	proc    *procInfo
-	ret     Value
-	hasRet  bool
-	calls   []callFrame
-	traps   []trapFrame
-	retPC   int
-	pauseAt int
-	paused  bool
-	escOn   bool
-	errText string
-	errLine int
+	main          *programImage
+	modules       map[*procInfo]*procInfo
+	env           *Env
+	out           io.Writer
+	in            io.Reader
+	screen        io.Writer
+	keyboard      io.Reader
+	col           int
+	reader        *bufio.Reader
+	jump          bool
+	cases         []caseFrame
+	fors          []forFrame
+	dataPos       int
+	ret           Value
+	hasRet        bool
+	calls         []callFrame
+	traps         []trapFrame
+	retPC         int
+	pauseAt       int
+	paused        bool
+	escOn         bool
+	errText       string
+	errLine       int
+	errCode       int
+	definingLocal bool
+}
+
+func (m *machine) image() *programImage {
+	if m.env.proc != nil {
+		return m.env.proc.image
+	}
+	return m.main
 }
 
 func (m *machine) afterInline(pc int, err error) (int, error) {
@@ -380,23 +409,30 @@ func (m *machine) afterInline(pc int, err error) (int, error) {
 }
 
 func (m *machine) execLine(pc int) (int, error) {
+	m.leaveBlocks(pc)
 	m.retPC = pc + 1
-	switch s := m.stmts[pc].(type) {
+	img := m.image()
+	if m.env.root().trace {
+		fmt.Fprintln(m.out, img.lines[pc].Source)
+	}
+	switch s := img.stmts[pc].(type) {
 	case nil:
 		return pc + 1, nil
 	case *parser.PrintStmt, *parser.ZoneStmt, *parser.ImportStmt, *parser.AssignStmt, *parser.StopStmt, *parser.EndStmt,
-		*parser.CallStmt, *parser.ReturnStmt, *parser.DimStmt, *parser.InputStmt,
+		*parser.CallStmt, *parser.ReturnStmt, *parser.DimStmt, *parser.LocalStmt, *parser.InputStmt,
 		*parser.ReadStmt, *parser.RestoreStmt, *parser.DataStmt, *parser.LabelStmt, *parser.GotoStmt,
 		*parser.OpenStmt, *parser.CloseStmt, *parser.ReadFileStmt, *parser.WriteStmt,
-		*parser.SeqStmt, *parser.TrapEscStmt:
-		return m.afterInline(pc, m.execInline(m.stmts[pc]))
+		*parser.SeqStmt, *parser.TrapEscStmt, *parser.SelectStmt, *parser.DirStmt,
+		*parser.DeleteStmt, *parser.OsStmt, *parser.PathStmt, *parser.UnitStmt,
+		*parser.TraceStmt, *parser.PageStmt, *parser.CursorStmt:
+		return m.afterInline(pc, m.execInline(img.stmts[pc]))
 	case *parser.ProcStmt:
 		if s.After < 0 {
 			return 0, fmt.Errorf("unvollständige Anweisung")
 		}
 		return s.After, nil
 	case *parser.EndProcStmt:
-		if m.proc == nil {
+		if m.env.proc == nil {
 			name := "ENDPROC"
 			if s.IsFunc {
 				name = "ENDFUNC"
@@ -424,7 +460,7 @@ func (m *machine) execLine(pc int) (int, error) {
 		m.jump = false
 		return pc + 1, nil
 	case *parser.CaseStmt:
-		return m.execCase(s)
+		return m.execCase(pc, s)
 	case *parser.WhenStmt:
 		return m.execWhen(pc, s)
 	case *parser.OtherwiseStmt:
@@ -480,6 +516,30 @@ func (m *machine) execLine(pc int) (int, error) {
 			return s.After, nil
 		}
 		return s.Head + 1, nil
+	case *parser.LoopStmt:
+		if s.After < 0 {
+			return 0, fmt.Errorf("unvollständige Anweisung")
+		}
+		if m.escapeHit() {
+			return 0, errEscape
+		}
+		return pc + 1, nil
+	case *parser.EndLoopStmt:
+		if s.Head < 0 {
+			return 0, fmt.Errorf("unvollständige Anweisung")
+		}
+		return s.Head, nil
+	case *parser.ExitStmt:
+		leave, err := m.leaveLoop(s)
+		if err != nil || !leave {
+			if err != nil {
+				return 0, err
+			}
+			return pc + 1, nil
+		}
+		return m.loopAfter(s)
+	case *parser.NullStmt:
+		return pc + 1, nil
 	default:
 		return 0, fmt.Errorf("unvollständige Anweisung")
 	}
@@ -494,11 +554,7 @@ func (m *machine) execInline(stmt parser.Stmt) error {
 	case *parser.ImportStmt:
 		return m.doImport(s)
 	case *parser.AssignStmt:
-		v, err := m.eval(s.Expr)
-		if err != nil {
-			return err
-		}
-		return m.assign(s.Target, v)
+		return m.doAssign(s)
 	case *parser.CallStmt:
 		_, err := m.invoke(s.Name, s.Args, false)
 		return err
@@ -506,6 +562,20 @@ func (m *machine) execInline(stmt parser.Stmt) error {
 		return m.doReturn(s)
 	case *parser.DimStmt:
 		return m.doDim(s)
+	case *parser.LocalStmt:
+		return m.doLocal(s)
+	case *parser.SelectStmt:
+		return m.doSelect(s)
+	case *parser.DirStmt:
+		return m.doDir(s)
+	case *parser.DeleteStmt:
+		return m.doDelete(s)
+	case *parser.OsStmt:
+		return m.doOs(s)
+	case *parser.PathStmt:
+		return m.doPath(s)
+	case *parser.UnitStmt:
+		return m.doUnit(s)
 	case *parser.InputStmt:
 		return m.doInput(s)
 	case *parser.ReadStmt:
@@ -571,6 +641,24 @@ func (m *machine) execInline(stmt parser.Stmt) error {
 	case *parser.TrapEscStmt:
 		m.escOn = s.On
 		return nil
+	case *parser.TraceStmt:
+		return m.doTrace(s)
+	case *parser.PageStmt:
+		return m.doPage()
+	case *parser.CursorStmt:
+		return m.doCursor(s)
+	case *parser.ExitStmt:
+		leave, err := m.leaveLoop(s)
+		if err != nil || !leave {
+			return err
+		}
+		target, err := m.loopAfter(s)
+		if err != nil {
+			return err
+		}
+		return &gotoSignal{target: target}
+	case *parser.NullStmt:
+		return nil
 	case *parser.SeqStmt:
 		for _, sub := range s.Stmts {
 			if err := m.execInline(sub); err != nil {
@@ -583,7 +671,7 @@ func (m *machine) execInline(stmt parser.Stmt) error {
 	}
 }
 
-func (m *machine) execCase(s *parser.CaseStmt) (int, error) {
+func (m *machine) execCase(pc int, s *parser.CaseStmt) (int, error) {
 	if s.Next < 0 {
 		return 0, fmt.Errorf("unvollständige Anweisung")
 	}
@@ -591,7 +679,7 @@ func (m *machine) execCase(s *parser.CaseStmt) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	m.cases = append(m.cases, caseFrame{val: v, searching: true})
+	m.cases = append(m.cases, caseFrame{val: v, searching: true, head: pc, after: s.After})
 	return s.Next, nil
 }
 
@@ -878,6 +966,25 @@ func (m *machine) doStop(s *parser.StopStmt) error {
 	return errStop
 }
 
+func (m *machine) leaveLoop(s *parser.ExitStmt) (bool, error) {
+	if s.When == nil {
+		return true, nil
+	}
+	return m.truthyExpr(s.When)
+}
+
+func (m *machine) loopAfter(s *parser.ExitStmt) (int, error) {
+	stmts := m.image().stmts
+	if s.Loop < 0 || s.Loop >= len(stmts) {
+		return 0, fmt.Errorf("EXIT nur in LOOP")
+	}
+	loop, ok := stmts[s.Loop].(*parser.LoopStmt)
+	if !ok || loop.After < 0 {
+		return 0, fmt.Errorf("unvollständige Anweisung")
+	}
+	return loop.After, nil
+}
+
 func (m *machine) truthyExpr(e parser.Expr) (bool, error) {
 	v, err := m.eval(e)
 	if err != nil {
@@ -896,18 +1003,18 @@ func (m *machine) eval(e parser.Expr) (Value, error) {
 	case *parser.StringExpr:
 		return Value{Kind: valStr, Str: x.Value}, nil
 	case *parser.VarExpr:
-		if proc, ok := m.procs[x.Name]; ok && proc.IsFunc {
+		if proc, ok := m.resolveCall(x.Name); ok {
+			if !proc.IsFunc {
+				return Value{}, fmt.Errorf("%s ist eine Prozedur", x.Name)
+			}
 			if len(proc.Params) != 0 {
 				return Value{}, fmt.Errorf("%s: Parameter fehlen", x.Name)
 			}
 			return m.invoke(x.Name, nil, true)
 		}
-		return m.env.Get(x.Name)
+		return m.readScalar(x.Name)
 	case *parser.ApplyExpr:
-		if proc, ok := m.procs[x.Name]; ok {
-			if !proc.IsFunc {
-				return Value{}, fmt.Errorf("%s ist eine Prozedur", x.Name)
-			}
+		if _, ok := m.resolveCall(x.Name); ok {
 			return m.invoke(x.Name, x.Args, true)
 		}
 		ix, err := m.intArgs(x.Args)
@@ -920,7 +1027,7 @@ func (m *machine) eval(e parser.Expr) (Value, error) {
 	case *parser.BuiltinExpr:
 		return m.evalBuiltin(x)
 	case *parser.EodExpr:
-		if m.dataPos >= len(m.data) {
+		if m.dataPos >= len(m.main.data) {
 			return Value{Kind: valInt, Int: 1}, nil
 		}
 		return Value{Kind: valInt, Int: 0}, nil
@@ -931,6 +1038,9 @@ func (m *machine) eval(e parser.Expr) (Value, error) {
 		}
 		return applyUnary(x.Op, v)
 	case *parser.BinaryExpr:
+		if x.Op == tokenizer.AndThen || x.Op == tokenizer.OrThen {
+			return m.evalShort(x)
+		}
 		l, err := m.eval(x.Left)
 		if err != nil {
 			return Value{}, err
@@ -943,6 +1053,39 @@ func (m *machine) eval(e parser.Expr) (Value, error) {
 	default:
 		return Value{}, fmt.Errorf("unbekannter Ausdruck")
 	}
+}
+
+func (m *machine) evalShort(x *parser.BinaryExpr) (Value, error) {
+	l, err := m.eval(x.Left)
+	if err != nil {
+		return Value{}, err
+	}
+	lb, err := truthy(l)
+	if err != nil {
+		return Value{}, err
+	}
+	if x.Op == tokenizer.AndThen && !lb {
+		return Value{Kind: valInt, Int: 0}, nil
+	}
+	if x.Op == tokenizer.OrThen && lb {
+		return Value{Kind: valInt, Int: 1}, nil
+	}
+	r, err := m.eval(x.Right)
+	if err != nil {
+		return Value{}, err
+	}
+	rb, err := truthy(r)
+	if err != nil {
+		return Value{}, err
+	}
+	ok := lb && rb
+	if x.Op == tokenizer.OrThen {
+		ok = lb || rb
+	}
+	if ok {
+		return Value{Kind: valInt, Int: 1}, nil
+	}
+	return Value{Kind: valInt, Int: 0}, nil
 }
 
 func applyUnary(op tokenizer.Kind, v Value) (Value, error) {
@@ -1083,7 +1226,7 @@ func applyBinary(op tokenizer.Kind, l, r Value) (Value, error) {
 			return Value{Kind: valInt, Int: 0}, nil
 		}
 		return Value{Kind: valInt, Int: int64(utf8.RuneCountInString(r.Str[:i]) + 1)}, nil
-	case tokenizer.And, tokenizer.Or:
+	case tokenizer.And, tokenizer.Or, tokenizer.Eor:
 		lb, err := truthy(l)
 		if err != nil {
 			return Value{}, err
@@ -1092,9 +1235,14 @@ func applyBinary(op tokenizer.Kind, l, r Value) (Value, error) {
 		if err != nil {
 			return Value{}, err
 		}
-		ok := lb && rb
-		if op == tokenizer.Or {
+		var ok bool
+		switch op {
+		case tokenizer.And:
+			ok = lb && rb
+		case tokenizer.Or:
 			ok = lb || rb
+		default:
+			ok = lb != rb
 		}
 		if ok {
 			return Value{Kind: valInt, Int: 1}, nil

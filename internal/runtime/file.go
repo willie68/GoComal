@@ -55,6 +55,7 @@ func (e *Env) CloseFiles() {
 		}
 	}
 	root.files = nil
+	root.closeSelect()
 }
 
 func (m *machine) doOpen(s *parser.OpenStmt) error {
@@ -514,9 +515,17 @@ func (m *machine) transferIn(f *comalFile, lv parser.LValue, text bool) error {
 	}
 	if len(lv.Index) == 0 && lv.Sub == nil {
 		if s, ok := m.env.find(name); ok && s.arr != nil {
-			limit := s.maxStr
-			if limit <= 0 {
-				limit = maxStr
+			limit := arrayLimit(s)
+			if text {
+				line, err := f.takeLine()
+				if err != nil {
+					return err
+				}
+				v, err := parse(line)
+				if err != nil {
+					return err
+				}
+				return fillArray(name, s, v)
 			}
 			for i := range s.arr.elems {
 				line, err := f.takeLine()
@@ -578,6 +587,13 @@ func (m *machine) valuesFrom(lv parser.LValue) ([]Value, error) {
 	s, ok := m.env.find(name)
 	if !ok {
 		return nil, fmt.Errorf("Variable %s ist nicht definiert", name)
+	}
+	if s.nameExpr != nil {
+		v, err := m.evalName(s)
+		if err != nil {
+			return nil, err
+		}
+		return []Value{v}, nil
 	}
 	if s.arr != nil {
 		out := make([]Value, len(s.arr.elems))

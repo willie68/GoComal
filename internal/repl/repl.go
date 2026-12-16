@@ -2,8 +2,10 @@
 package repl
 
 import (
+	"bufio"
 	"fmt"
 	"io"
+	"sort"
 	"strings"
 
 	"os"
@@ -24,6 +26,15 @@ type Session struct {
 	auto     bool
 	autoNext int
 	autoStep int
+	lastFile string
+	worlds   map[string]*world
+	world    string
+}
+
+type world struct {
+	prog *program.Program
+	env  *runtime.Env
+	last string
 }
 
 // Prompt ist die nächste Eingabeaufforderung. Im AUTO-Modus ist das die Zeilennummer.
@@ -101,13 +112,42 @@ func (s *Session) execute(line string) (bool, error) {
 		if err != nil {
 			return false, err
 		}
-		return false, s.load(path)
+		if path == "" {
+			path = s.lastFile
+		}
+		if path == "" {
+			return false, fmt.Errorf("Dateiname fehlt")
+		}
+		if err := s.load(path); err != nil {
+			return false, err
+		}
+		s.lastFile = path
+		return false, nil
 	}
 	if path, ok, err := fileCommand(line, "SAVE"); ok {
 		if err != nil {
 			return false, err
 		}
-		return false, s.save(path)
+		if path == "" {
+			path = s.lastFile
+		}
+		if path == "" {
+			return false, fmt.Errorf("Dateiname fehlt")
+		}
+		if err := s.save(path); err != nil {
+			return false, err
+		}
+		s.lastFile = path
+		return false, nil
+	}
+	if path, ok, err := fileCommand(line, "ENTER"); ok {
+		if err != nil {
+			return false, err
+		}
+		if path == "" {
+			return false, fmt.Errorf("Dateiname fehlt")
+		}
+		return false, s.enter(path)
 	}
 	class, err := program.Classify(line)
 	if err != nil {
@@ -137,12 +177,14 @@ func (s *Session) direct(tokens []tokenizer.Token) (bool, error) {
 		return false, nil
 	}
 	switch tokens[0].Kind {
-	case tokenizer.Exit:
+	case tokenizer.Exit, tokenizer.Quit:
 		if len(tokens) != 1 {
 			return false, fmt.Errorf("Syntaxfehler: unerwartet: %s", tokens[1].Text)
 		}
 		s.Env.CloseFiles()
 		return true, nil
+	case tokenizer.EnvKw:
+		return false, s.cmdEnv(tokens)
 	case tokenizer.New:
 		if len(tokens) != 1 {
 			return false, fmt.Errorf("Syntaxfehler: unerwartet: %s", tokens[1].Text)
@@ -168,10 +210,7 @@ func (s *Session) direct(tokens []tokenizer.Token) (bool, error) {
 		if file != "" {
 			return false, writeListing(file, text)
 		}
-		if text != "" {
-			fmt.Fprintln(s.Out, text)
-		}
-		return false, nil
+		return false, s.writeListing(text)
 	case tokenizer.Auto:
 		start, step, err := startStep(tokens)
 		if err != nil {
@@ -186,15 +225,22 @@ func (s *Session) direct(tokens []tokenizer.Token) (bool, error) {
 			return false, fmt.Errorf("Syntaxfehler: unerwartet: %s", tokens[1].Text)
 		}
 		return false, s.Scan()
-	case tokenizer.Del:
-		from, to, err := lineRange(tokens, true)
-		if err != nil {
-			return false, err
+	case tokenizer.Del, tokenizer.Delete:
+		if isLineRange(tokens) {
+			from, to, err := lineRange(tokens, true)
+			if err != nil {
+				return false, err
+			}
+			s.Program.DeleteRange(from, to)
+			s.Env.DropCont()
+			return false, nil
 		}
-		s.Program.DeleteRange(from, to)
-		s.Env.DropCont()
-		return false, nil
-	case tokenizer.Renum:
+		stmt, err := parser.Parse(tokens)
+		if err != nil {
+			return false, fmt.Errorf("Syntaxfehler: %s", err.Error())
+		}
+		return false, runtime.ExecuteInput(stmt, s.Env, s.Out, s.In)
+	case tokenizer.Renum, tokenizer.Renumber:
 		start, step, err := startStep(tokens)
 		if err != nil {
 			return false, err
@@ -204,6 +250,8 @@ func (s *Session) direct(tokens []tokenizer.Token) (bool, error) {
 			s.Env.DropCont()
 		}
 		return false, err
+	case tokenizer.Edit:
+		return s.cmdEdit(tokens)
 	case tokenizer.Con:
 		if len(tokens) != 1 {
 			return false, fmt.Errorf("Syntaxfehler: unerwartet: %s", tokens[1].Text)
@@ -260,14 +308,175 @@ func (s *Session) load(path string) error {
 	}
 	s.Program.SetLines(lines)
 	s.Env.DropCont()
+	s.lastFile = path
+	return nil
+}
+
+func (s *Session) bootWorlds() {
+	if s.worlds != nil {
+		return
+	}
+	s.world = "MAIN"
+	s.worlds = map[string]*world{
+		"MAIN": {prog: s.Program, env: s.Env, last: s.lastFile},
+	}
+}
+
+func (s *Session) useWorld(name string) {
+	s.bootWorlds()
+	name = strings.ToUpper(name)
+	cur := s.worlds[s.world]
+	cur.prog = s.Program
+	cur.env = s.Env
+	cur.last = s.lastFile
+	next, ok := s.worlds[name]
+	if !ok {
+		next = &world{prog: program.New(), env: runtime.NewEnv()}
+		s.worlds[name] = next
+	}
+	s.world = name
+	s.Program = next.prog
+	s.Env = next.env
+	s.lastFile = next.last
+}
+
+func (s *Session) cmdEnv(tokens []tokenizer.Token) error {
+	s.bootWorlds()
+	switch len(tokens) {
+	case 1:
+		names := make([]string, 0, len(s.worlds))
+		for name := range s.worlds {
+			names = append(names, name)
+		}
+		sort.Strings(names)
+		for _, name := range names {
+			mark := " "
+			if name == s.world {
+				mark = "*"
+			}
+			fmt.Fprintf(s.Out, "%s %s\n", mark, name)
+		}
+		return nil
+	case 2:
+		if tokens[1].Kind != tokenizer.Ident {
+			return fmt.Errorf("Name erwartet")
+		}
+		s.useWorld(tokens[1].Text)
+		return nil
+	default:
+		return fmt.Errorf("Syntaxfehler: ENV")
+	}
+}
+
+func (s *Session) enter(path string) error {
+	if program.IsBinaryPath(path) {
+		return fmt.Errorf("ENTER liest nur Text")
+	}
+	lines, err := program.ParseFile(path)
+	if err != nil {
+		return err
+	}
+	for _, ln := range lines {
+		class, err := program.Classify(ln.Source)
+		if err != nil {
+			return err
+		}
+		if class.Kind != program.KindStore {
+			return fmt.Errorf("Zeile %d: ENTER erwartet Programmzeilen", ln.Number)
+		}
+		if _, err := parser.Parse(class.Tokens); err != nil {
+			return fmt.Errorf("Syntaxfehler in %d: %s", ln.Number, err.Error())
+		}
+	}
+	for _, ln := range lines {
+		s.Program.Set(ln.Number, ln.Source)
+	}
+	s.Env.DropCont()
 	return nil
 }
 
 func (s *Session) save(path string) error {
+	var err error
 	if program.IsBinaryPath(path) {
-		return program.WriteBinary(path, s.Program.Lines())
+		err = program.WriteBinary(path, s.Program.Lines())
+	} else {
+		err = writeListing(path, listing.Format(s.Program.Lines()))
 	}
-	return writeListing(path, listing.Format(s.Program.Lines()))
+	if err != nil {
+		return err
+	}
+	s.lastFile = path
+	return nil
+}
+
+func (s *Session) writeListing(text string) error {
+	if text == "" {
+		return nil
+	}
+	disarm := runtime.ArmEscape()
+	defer disarm()
+	runtime.ClearEscape()
+	for _, line := range strings.Split(text, "\n") {
+		if runtime.TakeEscape() {
+			fmt.Fprintln(s.Out, "STOP")
+			return nil
+		}
+		fmt.Fprintln(s.Out, line)
+	}
+	return nil
+}
+
+func (s *Session) cmdEdit(tokens []tokenizer.Token) (bool, error) {
+	from, to, err := lineRange(tokens, false)
+	if err != nil {
+		return false, err
+	}
+	disarm := runtime.ArmEscape()
+	defer disarm()
+	runtime.ClearEscape()
+	var br *bufio.Reader
+	for _, ln := range s.Program.Lines() {
+		if ln.Number < from || ln.Number > to {
+			continue
+		}
+		if br == nil {
+			br, err = s.editReader()
+			if err != nil {
+				return false, err
+			}
+		}
+		if runtime.TakeEscape() {
+			fmt.Fprintln(s.Out, "STOP")
+			return false, nil
+		}
+		fmt.Fprintln(s.Out, ln.Source)
+		repl, err := runtime.ReadInputLine(br, s.In)
+		if runtime.IsEscape(err) {
+			fmt.Fprintln(s.Out, "STOP")
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
+		if strings.TrimSpace(repl) == "" {
+			continue
+		}
+		quit, err := s.execute(repl)
+		if quit || err != nil {
+			return quit, err
+		}
+	}
+	return false, nil
+}
+
+func (s *Session) editReader() (*bufio.Reader, error) {
+	if s.In == nil {
+		return nil, fmt.Errorf("keine Eingabe")
+	}
+	if br, ok := s.In.(*bufio.Reader); ok {
+		return br, nil
+	}
+	return bufio.NewReader(s.In), nil
 }
 
 func writeListing(path, text string) error {
@@ -338,7 +547,7 @@ func fileCommand(line, word string) (path string, ok bool, err error) {
 	}
 	rest := strings.TrimSpace(s[i:])
 	if rest == "" {
-		return "", true, fmt.Errorf("Dateiname fehlt")
+		return "", true, nil
 	}
 	toks, terr := tokenizer.Tokenize(rest)
 	if terr == nil && len(toks) >= 1 && toks[0].Kind == tokenizer.Str {
@@ -386,7 +595,7 @@ func lineRange(tokens []tokenizer.Token, required bool) (int, int, error) {
 		return from, to, nil
 	default:
 		if required && len(rest) == 0 {
-			return 0, 0, fmt.Errorf("DEL braucht einen Zeilenbereich")
+			return 0, 0, fmt.Errorf("%s braucht einen Zeilenbereich", tokens[0].Text)
 		}
 		return 0, 0, fmt.Errorf("Syntaxfehler: %s", tokens[0].Text)
 	}
@@ -412,6 +621,24 @@ func startStep(tokens []tokenizer.Token) (int, int, error) {
 		return start, step, err
 	default:
 		return 0, 0, fmt.Errorf("Syntaxfehler: %s", tokens[0].Text)
+	}
+}
+
+func isLineRange(tokens []tokenizer.Token) bool {
+	rest := tokens[1:]
+	switch {
+	case len(rest) == 0:
+		return true
+	case len(rest) == 1 && rest[0].Kind == tokenizer.Num:
+		return true
+	case len(rest) == 2 && rest[0].Kind == tokenizer.Minus && rest[1].Kind == tokenizer.Num:
+		return true
+	case len(rest) == 2 && rest[0].Kind == tokenizer.Num && rest[1].Kind == tokenizer.Minus:
+		return true
+	case len(rest) == 3 && rest[0].Kind == tokenizer.Num && rest[1].Kind == tokenizer.Minus && rest[2].Kind == tokenizer.Num:
+		return true
+	default:
+		return false
 	}
 }
 

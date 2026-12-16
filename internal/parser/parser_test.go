@@ -18,10 +18,31 @@ func parse(t *testing.T, src string) Stmt {
 }
 
 func TestParseStatements(t *testing.T) {
-	st := parse(t, "a:=1")
+	st := parse(t, "EXIT WHEN a=1")
+	ex, ok := st.(*ExitStmt)
+	require.True(t, ok)
+	require.NotNil(t, ex.When)
+	toks, err := tokenizer.Tokenize("LOOP; PRINT 1")
+	require.NoError(t, err)
+	_, err = Parse(toks)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "allein")
+
+	st = parse(t, "a:=1")
 	as, ok := st.(*AssignStmt)
 	require.True(t, ok)
 	assert.Equal(t, "A", as.Target.Name)
+	assert.Equal(t, tokenizer.Assign, as.Op)
+
+	st = parse(t, "a:+1")
+	as, ok = st.(*AssignStmt)
+	require.True(t, ok)
+	assert.Equal(t, tokenizer.AssignPlus, as.Op)
+
+	st = parse(t, "k:-2")
+	as, ok = st.(*AssignStmt)
+	require.True(t, ok)
+	assert.Equal(t, tokenizer.AssignMinus, as.Op)
 
 	st = parse(t, "name$=\"World\"")
 	as, ok = st.(*AssignStmt)
@@ -92,7 +113,7 @@ func TestParseStatements(t *testing.T) {
 	assert.True(t, pr.Trail)
 	assert.Len(t, pr.Exprs, 2)
 
-	toks, err := tokenizer.Tokenize("10 // Kommentar")
+	toks, err = tokenizer.Tokenize("10 // Kommentar")
 	require.NoError(t, err)
 	st, err = Parse(toks[1:])
 	require.NoError(t, err)
@@ -184,6 +205,11 @@ func TestParseFiles(t *testing.T) {
 	rd, ok := st.(*ReadFileStmt)
 	require.True(t, ok)
 	assert.NotNil(t, rd.Rec)
+
+	st = parse(t, `PRINT # 1: "a"`)
+	pr, ok = st.(*PrintStmt)
+	require.True(t, ok)
+	assert.NotNil(t, pr.File)
 
 	st = parse(t, `WRITE FILE 2: a, b$`)
 	wr, ok := st.(*WriteStmt)
