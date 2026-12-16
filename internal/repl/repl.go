@@ -5,10 +5,9 @@ import (
 	"bufio"
 	"fmt"
 	"io"
+	"os"
 	"sort"
 	"strings"
-
-	"os"
 
 	"github.com/willie68/gocomal/internal/listing"
 	"github.com/willie68/gocomal/internal/parser"
@@ -26,7 +25,6 @@ type Session struct {
 	auto     bool
 	autoNext int
 	autoStep int
-	lastFile string
 	worlds   map[string]*world
 	world    string
 }
@@ -34,7 +32,6 @@ type Session struct {
 type world struct {
 	prog *program.Program
 	env  *runtime.Env
-	last string
 }
 
 // Prompt ist die nächste Eingabeaufforderung. Im AUTO-Modus ist das die Zeilennummer.
@@ -108,46 +105,24 @@ func leadingLineNumber(line string) (int, bool, error) {
 }
 
 func (s *Session) execute(line string) (bool, error) {
-	if path, ok, err := fileCommand(line, "LOAD"); ok {
+	if cmd, path, err := fileCommand(line); cmd != "" {
 		if err != nil {
 			return false, err
 		}
-		if path == "" {
-			path = s.lastFile
+		if path == "" && cmd != "ENTER" {
+			path = s.Program.LastFile
 		}
 		if path == "" {
 			return false, fmt.Errorf("Dateiname fehlt")
 		}
-		if err := s.load(path); err != nil {
-			return false, err
+		switch cmd {
+		case "LOAD":
+			return false, s.Load(path)
+		case "SAVE":
+			return false, s.save(path)
+		case "ENTER":
+			return false, s.enter(path)
 		}
-		s.lastFile = path
-		return false, nil
-	}
-	if path, ok, err := fileCommand(line, "SAVE"); ok {
-		if err != nil {
-			return false, err
-		}
-		if path == "" {
-			path = s.lastFile
-		}
-		if path == "" {
-			return false, fmt.Errorf("Dateiname fehlt")
-		}
-		if err := s.save(path); err != nil {
-			return false, err
-		}
-		s.lastFile = path
-		return false, nil
-	}
-	if path, ok, err := fileCommand(line, "ENTER"); ok {
-		if err != nil {
-			return false, err
-		}
-		if path == "" {
-			return false, fmt.Errorf("Dateiname fehlt")
-		}
-		return false, s.enter(path)
 	}
 	class, err := program.Classify(line)
 	if err != nil {
@@ -161,10 +136,11 @@ func (s *Session) execute(line string) (bool, error) {
 		s.Env.DropCont()
 		return false, nil
 	case program.KindStore:
-		if _, err := parser.Parse(class.Tokens); err != nil {
-			return false, fmt.Errorf("Syntaxfehler in %d: %s", class.Number, err.Error())
+		ln := class.Line()
+		if _, _, err := ln.Parse(); err != nil {
+			return false, err
 		}
-		s.Program.Set(class.Number, class.Source)
+		s.Program.Store(ln)
 		s.Env.DropCont()
 		return false, nil
 	default:
@@ -235,11 +211,6 @@ func (s *Session) direct(tokens []tokenizer.Token) (bool, error) {
 			s.Env.DropCont()
 			return false, nil
 		}
-		stmt, err := parser.Parse(tokens)
-		if err != nil {
-			return false, fmt.Errorf("Syntaxfehler: %s", err.Error())
-		}
-		return false, runtime.ExecuteInput(stmt, s.Env, s.Out, s.In)
 	case tokenizer.Renum, tokenizer.Renumber:
 		start, step, err := startStep(tokens)
 		if err != nil {
@@ -258,22 +229,15 @@ func (s *Session) direct(tokens []tokenizer.Token) (bool, error) {
 		}
 		return false, runtime.Continue(s.Env, s.Out, s.In)
 	case tokenizer.Run:
-		if len(tokens) != 1 {
-			return false, fmt.Errorf("RUN lädt noch keine Datei")
+		if len(tokens) == 1 {
+			return false, s.Run()
 		}
-		return false, runtime.RunInput(s.Program, s.Env, s.Out, s.In)
-	default:
-		stmt, err := parser.Parse(tokens)
-		if err != nil {
-			return false, fmt.Errorf("Syntaxfehler: %s", err.Error())
-		}
-		return false, runtime.ExecuteInput(stmt, s.Env, s.Out, s.In)
 	}
-}
-
-// Load ersetzt das Programm durch eine Textdatei.
-func (s *Session) Load(path string) error {
-	return s.load(path)
+	stmt, err := parser.Parse(tokens)
+	if err != nil {
+		return false, fmt.Errorf("Syntaxfehler: %s", err.Error())
+	}
+	return false, runtime.ExecuteInProgram(stmt, s.Program, s.Env, s.Out, s.In)
 }
 
 // Run führt das Programm im Speicher aus.
@@ -286,29 +250,30 @@ func (s *Session) Scan() error {
 	return runtime.Scan(s.Program)
 }
 
-func (s *Session) load(path string) error {
-	var lines []program.Line
-	var err error
-	if program.IsBinaryPath(path) {
-		lines, err = program.ReadBinary(path)
-	} else {
-		lines, err = program.ParseFile(path)
+// LOAD und ENTER prüfen alle Zeilen vor der ersten Änderung am Speicher.
+// Offene Blöcke sind beim Bearbeiten erlaubt; erst SCAN und RUN prüfen sie.
+func readChecked(path string) ([]program.Line, error) {
+	lines, err := program.ReadFile(path)
+	if err != nil {
+		return nil, err
 	}
+	for _, ln := range lines {
+		if _, _, err := ln.Parse(); err != nil {
+			return nil, err
+		}
+	}
+	return lines, nil
+}
+
+// Load ersetzt das Programm durch eine Text- oder Binärdatei.
+func (s *Session) Load(path string) error {
+	lines, err := readChecked(path)
 	if err != nil {
 		return err
 	}
-	for _, ln := range lines {
-		class, err := program.Classify(ln.Source)
-		if err != nil {
-			return err
-		}
-		if _, err := parser.Parse(class.Tokens); err != nil {
-			return fmt.Errorf("Syntaxfehler in %d: %s", ln.Number, err.Error())
-		}
-	}
 	s.Program.SetLines(lines)
 	s.Env.DropCont()
-	s.lastFile = path
+	s.Program.LastFile = path
 	return nil
 }
 
@@ -318,7 +283,7 @@ func (s *Session) bootWorlds() {
 	}
 	s.world = "MAIN"
 	s.worlds = map[string]*world{
-		"MAIN": {prog: s.Program, env: s.Env, last: s.lastFile},
+		"MAIN": {prog: s.Program, env: s.Env},
 	}
 }
 
@@ -328,7 +293,6 @@ func (s *Session) useWorld(name string) {
 	cur := s.worlds[s.world]
 	cur.prog = s.Program
 	cur.env = s.Env
-	cur.last = s.lastFile
 	next, ok := s.worlds[name]
 	if !ok {
 		next = &world{prog: program.New(), env: runtime.NewEnv()}
@@ -337,7 +301,6 @@ func (s *Session) useWorld(name string) {
 	s.world = name
 	s.Program = next.prog
 	s.Env = next.env
-	s.lastFile = next.last
 }
 
 func (s *Session) cmdEnv(tokens []tokenizer.Token) error {
@@ -372,24 +335,12 @@ func (s *Session) enter(path string) error {
 	if program.IsBinaryPath(path) {
 		return fmt.Errorf("ENTER liest nur Text")
 	}
-	lines, err := program.ParseFile(path)
+	lines, err := readChecked(path)
 	if err != nil {
 		return err
 	}
 	for _, ln := range lines {
-		class, err := program.Classify(ln.Source)
-		if err != nil {
-			return err
-		}
-		if class.Kind != program.KindStore {
-			return fmt.Errorf("Zeile %d: ENTER erwartet Programmzeilen", ln.Number)
-		}
-		if _, err := parser.Parse(class.Tokens); err != nil {
-			return fmt.Errorf("Syntaxfehler in %d: %s", ln.Number, err.Error())
-		}
-	}
-	for _, ln := range lines {
-		s.Program.Set(ln.Number, ln.Source)
+		s.Program.Store(ln)
 	}
 	s.Env.DropCont()
 	return nil
@@ -405,7 +356,7 @@ func (s *Session) save(path string) error {
 	if err != nil {
 		return err
 	}
-	s.lastFile = path
+	s.Program.LastFile = path
 	return nil
 }
 
@@ -531,39 +482,32 @@ func splitListFile(rest []tokenizer.Token) (head []tokenizer.Token, file string,
 	return rest, "", nil
 }
 
-// fileCommand erkennt LOAD oder SAVE. ok ist auch dann wahr, wenn der Dateiname fehlt.
-// Bei LOAD wird eine C64-Gerätenummer (`LOAD "datei", 8`) ignoriert.
-func fileCommand(line, word string) (path string, ok bool, err error) {
+// Dateikommandos erlauben auch unquotierte Pfade und eine C64-Gerätenummer.
+func fileCommand(line string) (word, path string, err error) {
 	s := strings.TrimSpace(line)
 	if s == "" || (s[0] >= '0' && s[0] <= '9') {
-		return "", false, nil
+		return "", "", nil
 	}
 	i := 0
 	for i < len(s) && s[i] != ' ' && s[i] != '\t' {
 		i++
 	}
-	if !strings.EqualFold(s[:i], word) {
-		return "", false, nil
+	word = strings.ToUpper(s[:i])
+	if word != "LOAD" && word != "SAVE" && word != "ENTER" {
+		return "", "", nil
 	}
 	rest := strings.TrimSpace(s[i:])
-	if rest == "" {
-		return "", true, nil
+	if !strings.HasPrefix(rest, `"`) {
+		return word, rest, nil
 	}
-	toks, terr := tokenizer.Tokenize(rest)
-	if terr == nil && len(toks) >= 1 && toks[0].Kind == tokenizer.Str {
-		switch {
-		case len(toks) == 1:
-			return toks[0].Text, true, nil
-		case len(toks) == 3 && toks[1].Kind == tokenizer.Comma && toks[2].Kind == tokenizer.Num:
-			return toks[0].Text, true, nil
-		default:
-			return "", true, fmt.Errorf("Syntaxfehler: %s", word)
-		}
+	toks, err := tokenizer.Tokenize(rest)
+	if err != nil {
+		return word, "", fmt.Errorf("Zeichenkette nicht abgeschlossen")
 	}
-	if strings.HasPrefix(rest, `"`) {
-		return "", true, fmt.Errorf("Zeichenkette nicht abgeschlossen")
+	if len(toks) == 1 || (len(toks) == 3 && toks[1].Kind == tokenizer.Comma && toks[2].Kind == tokenizer.Num) {
+		return word, toks[0].Text, nil
 	}
-	return rest, true, nil
+	return word, "", fmt.Errorf("Syntaxfehler: %s", word)
 }
 
 func lineRange(tokens []tokenizer.Token, required bool) (int, int, error) {

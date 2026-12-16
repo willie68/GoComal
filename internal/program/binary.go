@@ -1,9 +1,11 @@
 package program
 
 import (
+	"bufio"
 	"bytes"
 	"encoding/binary"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -55,49 +57,77 @@ func EncodeBinary(lines []Line) ([]byte, error) {
 
 // DecodeBinary liest eine ccml-Datei zurück in Quellzeilen.
 func DecodeBinary(data []byte) ([]Line, error) {
-	if len(data) < 7 || string(data[:4]) != binaryMagic {
+	return decodeBinary(bytes.NewReader(data))
+}
+
+func decodeBinary(r io.Reader) ([]Line, error) {
+	// Vorzeitiges Dateiende ist ein Formatfehler; andere Lesefehler bleiben sichtbar.
+	read := func(dst []byte, msg string) error {
+		_, err := io.ReadFull(r, dst)
+		if err == io.EOF || err == io.ErrUnexpectedEOF {
+			return fmt.Errorf("%s", msg)
+		}
+		return err
+	}
+	var header [7]byte
+	if err := read(header[:], "keine ccml-Datei"); err != nil {
+		return nil, err
+	}
+	if string(header[:4]) != binaryMagic {
 		return nil, fmt.Errorf("keine ccml-Datei")
 	}
-	if data[4] != binaryVersion {
-		return nil, fmt.Errorf("ccml-Version %d wird nicht unterstützt", data[4])
+	if header[4] != binaryVersion {
+		return nil, fmt.Errorf("ccml-Version %d wird nicht unterstützt", header[4])
 	}
-	count := int(binary.BigEndian.Uint16(data[5:7]))
-	rest := data[7:]
+	count := int(binary.BigEndian.Uint16(header[5:]))
+	if count > 9999 {
+		return nil, fmt.Errorf("zu viele Zeilen")
+	}
 	lines := make([]Line, 0, count)
 	seen := map[int]struct{}{}
+	var record [6]byte
+	var buf []byte
 	for i := 0; i < count; i++ {
-		if len(rest) < 6 {
-			return nil, fmt.Errorf("ccml-Datei ist unvollständig")
+		if err := read(record[:], "ccml-Datei ist unvollständig"); err != nil {
+			return nil, err
 		}
-		num := int(binary.BigEndian.Uint16(rest[:2]))
-		n := int(binary.BigEndian.Uint32(rest[2:6]))
-		rest = rest[6:]
+		num := int(binary.BigEndian.Uint16(record[:2]))
+		n := int(binary.BigEndian.Uint32(record[2:]))
 		if num < 1 || num > 9999 {
 			return nil, fmt.Errorf("Zeilennummer muss zwischen 1 und 9999 liegen")
 		}
 		if _, ok := seen[num]; ok {
 			return nil, fmt.Errorf("Zeile %d kommt doppelt vor", num)
 		}
-		if n <= 0 || n > maxLineBytes || n > len(rest) {
+		if n <= 0 || n > maxLineBytes {
 			return nil, fmt.Errorf("ccml-Datei ist unvollständig")
 		}
+		if cap(buf) < n {
+			buf = make([]byte, n)
+		}
+		if err := read(buf[:n], "ccml-Datei ist unvollständig"); err != nil {
+			return nil, err
+		}
 		seen[num] = struct{}{}
-		lines = append(lines, Line{Number: num, Source: string(rest[:n])})
-		rest = rest[n:]
+		lines = append(lines, Line{Number: num, Source: string(buf[:n])})
 	}
-	if len(rest) != 0 {
-		return nil, fmt.Errorf("ccml-Datei ist unvollständig")
+	if _, err := io.ReadFull(r, record[:1]); err != io.EOF {
+		if err != nil {
+			return nil, err
+		}
+		return nil, fmt.Errorf("ccml-Datei enthält zusätzliche Daten")
 	}
 	return lines, nil
 }
 
 // ReadBinary liest eine ccml-Datei.
 func ReadBinary(path string) ([]Line, error) {
-	b, err := os.ReadFile(path)
+	f, err := os.Open(path)
 	if err != nil {
 		return nil, fmt.Errorf("Datei %s: %w", path, err)
 	}
-	lines, err := DecodeBinary(b)
+	defer f.Close()
+	lines, err := decodeBinary(bufio.NewReader(f))
 	if err != nil {
 		return nil, fmt.Errorf("Datei %s: %w", path, err)
 	}

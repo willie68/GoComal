@@ -275,7 +275,7 @@ type EndTrapStmt struct{}
 type RetryStmt struct{}
 
 type ForStmt struct {
-	Var     string
+	Target  LValue
 	From    Expr
 	To      Expr
 	Step    Expr
@@ -286,7 +286,7 @@ type ForStmt struct {
 }
 
 type EndForStmt struct {
-	Var string
+	Target LValue
 }
 
 type WhileStmt struct {
@@ -327,6 +327,10 @@ type StopStmt struct {
 	Expr Expr
 }
 
+type RunStmt struct {
+	File Expr
+}
+
 type EndStmt struct{}
 
 // SeqStmt sind mehrere Anweisungen einer Zeile, getrennt durch ";".
@@ -354,7 +358,7 @@ type ApplyExpr struct {
 }
 
 type SubstrExpr struct {
-	Name  string
+	Base  Expr
 	Start Expr
 	End   Expr
 }
@@ -407,6 +411,7 @@ func (*ExitStmt) stmt()      {}
 func (*NullStmt) stmt()      {}
 func (*UntilStmt) stmt()     {}
 func (*StopStmt) stmt()      {}
+func (*RunStmt) stmt()       {}
 func (*EndStmt) stmt()       {}
 func (*CallStmt) stmt()      {}
 func (*ProcStmt) stmt()      {}

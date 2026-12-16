@@ -93,12 +93,18 @@ func run(args []string) int {
 	}
 }
 
-func parseArgs(args []string) (options, error) {
+func newFlagSet(opt *options, output io.Writer) *pflag.FlagSet {
 	fs := pflag.NewFlagSet("gocomal", pflag.ContinueOnError)
-	fs.SetOutput(io.Discard)
-	run := fs.BoolP("run", "r", false, "Programm laden, ausführen und beenden")
-	check := fs.BoolP("check", "c", false, "Syntax und Struktur prüfen und beenden")
-	verbose := fs.BoolP("verbose", "v", false, "Banner und Version auch bei --run und --check ausgeben")
+	fs.SetOutput(output)
+	fs.BoolVarP(&opt.run, "run", "r", false, "Programm laden, ausführen und beenden")
+	fs.BoolVarP(&opt.check, "check", "c", false, "Syntax und Struktur prüfen und beenden")
+	fs.BoolVarP(&opt.verbose, "verbose", "v", false, "Banner und Version auch bei --run und --check ausgeben")
+	return fs
+}
+
+func parseArgs(args []string) (options, error) {
+	var opt options
+	fs := newFlagSet(&opt, io.Discard)
 	err := fs.Parse(acceptLong(args))
 	if errors.Is(err, pflag.ErrHelp) {
 		return options{}, errHelp
@@ -110,7 +116,6 @@ func parseArgs(args []string) (options, error) {
 	if len(rest) > 1 {
 		return options{}, fmt.Errorf("nur eine Programmdatei")
 	}
-	opt := options{run: *run, check: *check, verbose: *verbose}
 	if len(rest) == 1 {
 		opt.path = rest[0]
 	}
@@ -142,12 +147,8 @@ func acceptLong(args []string) []string {
 }
 
 func usageText() string {
-	fs := pflag.NewFlagSet("gocomal", pflag.ContinueOnError)
-	fs.BoolP("run", "r", false, "Programm laden, ausführen und beenden")
-	fs.BoolP("check", "c", false, "Syntax und Struktur prüfen und beenden")
-	fs.BoolP("verbose", "v", false, "Banner und Version auch bei --run und --check ausgeben")
 	var b strings.Builder
-	fs.SetOutput(&b)
+	fs := newFlagSet(&options{}, &b)
 	fmt.Fprint(&b, "Aufruf: gocomal [-run|-check] [-v] [datei]\n\n")
 	fmt.Fprint(&b, "  datei   COMAL-Programm laden\n")
 	fs.PrintDefaults()

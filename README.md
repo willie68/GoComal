@@ -6,7 +6,7 @@ Bedienung und Sprachumfang: [doc/benutzer.md](doc/benutzer.md) · English: [doc/
 
 ## Start
 
-Go 1.19+ im Projektverzeichnis:
+Mit Go 1.27 oder neuer (siehe [go.mod](go.mod)) im Projektverzeichnis:
 
 ```bash
 go run ./cmd
@@ -36,7 +36,23 @@ Hello, World
 3
 ```
 
-Tests: `go test ./...`
+## Tests und Continuous Integration
+
+Bei jedem Push und Pull Request führt die [CI](.github/workflows/ci.yml) auf Linux, Windows und macOS `go vet` und alle Tests mit der Go-Version aus `go.mod` aus. Dazu gehört `TestOpenComalSuite` mit den Programmen aus `examples/opencomal/`.
+
+Auf Linux prüft die CI zusätzlich mit der aktuellen stabilen Go-Version die Formatierung und misst die Testabdeckung. Die Zusammenfassung des Laufs zeigt die Werte pro Paket und insgesamt. Das Artefakt `coverage` enthält das Profil und einen HTML-Bericht für 14 Tage.
+
+Lokal im Projektverzeichnis:
+
+```bash
+gofmt -l .
+go vet ./...
+go test -count=1 -timeout=90s -covermode=atomic -coverprofile=coverage.out ./...
+go tool cover -func=coverage.out
+go tool cover -html=coverage.out
+```
+
+`gofmt -l .` sollte keine Dateien auflisten. Referenz vor dem Refactoring: 71,1 % der Anweisungen (Windows/amd64, Go 1.27.5, 16.12.2026). Der Wert dient zum Vergleich und ist keine Mindestgrenze.
 
 ## Was läuft
 

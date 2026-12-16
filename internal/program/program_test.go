@@ -1,12 +1,17 @@
 package program
 
 import (
+	"bytes"
+	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"testing/iotest"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/willie68/gocomal/internal/parser"
 )
 
 func TestClassifyStoreDeleteDirect(t *testing.T) {
@@ -116,4 +121,52 @@ func TestParseFile(t *testing.T) {
 
 	_, err = ParseFile(filepath.Join(dir, "fehlt.cml"))
 	require.Error(t, err)
+}
+
+func TestStreamText(t *testing.T) {
+	src := "\uFEFF20 PRINT 1\r\n10 PRINT 2\n20 PRINT 3\n30 PRINT 4\n30\n40 // Ende"
+	lines, err := parseText(iotest.OneByteReader(strings.NewReader(src)))
+	require.NoError(t, err)
+	p := New()
+	p.SetLines(lines)
+	require.Equal(t, "10 PRINT 2\n20 PRINT 3\n40 // Ende", p.List())
+	_, err = parseText(io.MultiReader(strings.NewReader(src), iotest.ErrReader(io.ErrClosedPipe)))
+	require.ErrorIs(t, err, io.ErrClosedPipe)
+}
+
+func TestStreamBinary(t *testing.T) {
+	lines := []Line{{Number: 10, Source: `10 PRINT "ä"`}, {Number: 20, Source: "20 END"}}
+	data, err := EncodeBinary(lines)
+	require.NoError(t, err)
+	got, err := decodeBinary(iotest.OneByteReader(bytes.NewReader(data)))
+	require.NoError(t, err)
+	require.Equal(t, lines, got)
+	for i := range len(data) {
+		_, err = DecodeBinary(data[:i])
+		require.Error(t, err, "nach %d Bytes", i)
+	}
+	_, err = DecodeBinary(append(data, 1))
+	require.Error(t, err)
+	_, err = decodeBinary(io.MultiReader(bytes.NewReader(data), iotest.ErrReader(io.ErrClosedPipe)))
+	require.ErrorIs(t, err, io.ErrClosedPipe)
+}
+
+func TestLineParseIsolation(t *testing.T) {
+	lines, err := ParseSource("10 GOTO ende")
+	require.NoError(t, err)
+	first, _, err := lines[0].Parse()
+	require.NoError(t, err)
+	first.(*parser.GotoStmt).Target = 99
+	second, _, err := lines[0].Parse()
+	require.NoError(t, err)
+	require.Equal(t, -1, second.(*parser.GotoStmt).Target)
+
+	edited := lines[0]
+	edited.Source = "10 PRINT 1"
+	stmt, _, err := edited.Parse()
+	require.NoError(t, err)
+	require.IsType(t, &parser.PrintStmt{}, stmt)
+	edited.Source = "10 x:="
+	_, _, err = edited.Parse()
+	require.ErrorContains(t, err, "Syntaxfehler in 10")
 }

@@ -586,6 +586,7 @@ func TestOpenComalSuite(t *testing.T) {
 	}{
 		{"expr.cml", "7\n3\n1\n8\n1\n1\n1\n2\nabcd\n1\n4\n-1\n-3\n3\n2\n1\n0\n1\n0\n0\n2\n65\nA\n0.5\n12\n0\n3\n32767\n40\n3\n1\n0\n"},
 		{"structure.cml", "yes\nelif\n6\n3\n2\n1\n2\n2\ntwo\n"},
+		{"compat.cml", "-4 4 0.25 512\nüß\n4\n2\n0\nG\nr\n"},
 		{"routine.cml", "16\n2\n6\n3\n"},
 		{"array.cml", "7\n12345\n234\nab345\n4\n9\n0\nx\n1\n"},
 		{"trap.cml", "Division durch 0\n30\nnext\n"},
@@ -1049,9 +1050,11 @@ func TestFileModes(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "Datensatz zu lang")
 
-	err = run(fmt.Sprintf("10 OPEN FILE 1,\"%s\",RANDOM 32 READONLY\n20 WRITE FILE 1,1: s$\n30 s$:=\"x\"\n", rnd))
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "nur zum Lesen")
+	for _, mode := range []string{"READONLY", "READ ONLY"} {
+		err = run(fmt.Sprintf("10 OPEN FILE 1,\"%s\",RANDOM 32 %s\n20 s$:=\"x\"\n30 WRITE FILE 1,1: s$\n", rnd, mode))
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "nur zum Lesen")
+	}
 }
 
 func TestFileModesExample(t *testing.T) {

@@ -1,6 +1,6 @@
 # OpenComal-Abgleich
 
-Stand nach Schritt 7 des Plans. Quelle ist Kapitel 6 von [opencomal.md](opencomal.md). Ein Eintrag ist **da**, **fehlt**, **anders** oder **abgelehnt**.
+Quelle ist Kapitel 6 von [opencomal.md](opencomal.md). Ein Eintrag ist **da**, **fehlt**, **anders** oder **abgelehnt**.
 
 **da** heißt: ein Programm, das diese Form benutzt, läuft. **fehlt** nennt den Schritt im [Plan](../plan.md), der die Form nachliefert. **anders** ist umgesetzt und bleibt so. **abgelehnt** wird nicht nachgebaut.
 
@@ -35,12 +35,12 @@ Der feste Programmsatz liegt unter `examples/opencomal/` und läuft in `TestOpen
 
 | Abschnitt | Begriff | Stand |
 | --- | --- | --- |
-| 6.1 | `+` `−` `*` `/` `^` `DIV` `MOD` `AND` `OR` `IN` Vergleiche | da |
+| 6.1 | `+` `−` `*` `/` `^` `DIV` `MOD` `AND` `OR` `IN` Vergleiche | da. Potenzen binden vor dem Vorzeichen: `-2^2` ergibt −4 |
 | 6.1 | `EOR`, `AND THEN`, `OR THEN` | da. `EOR` steht auf derselben Stufe wie `OR` |
 | 6.2 | `:=` und `=` | da |
 | 6.2 | `:+` und `:-` | da. `:+` hängt bei Zeichenketten an, `:-` gilt nur für Zahlen |
 | 6.2 | mehrere Anweisungen mit `;` | da |
-| 6.2 | Teilzeichenkette links und rechts | da |
+| 6.2 | Teilzeichenkette links und rechts | da, auch bei Feldelementen wie `a$(1)(1:2)` |
 | 6.2 | Zuweisung an ein ganzes Feld | da. `:=` schreibt denselben Wert in jedes Element |
 | 6.3 | `ABS` `ATN` `COS` `EXP` `INT` `LOG` `NOT` `RND` `SGN` `SIN` `SQR` `TAN` | da. `LOG` ist der Zehnerlogarithmus. `RND`, `RND(x)` und `RND(x,y)` schließen die Grenzen ein |
 | 6.3 | `VAL` `ORD` `LEN` `CHR$` `STR$` | da |
@@ -80,7 +80,7 @@ Der feste Programmsatz liegt unter `examples/opencomal/` und läuft in `TestOpen
 | 6.33 | `EXIT` | da im Programm, auch `EXIT WHEN` und `EXIT IF`. Am Prompt beendet `EXIT` die REPL |
 | 6.34 | `EXTERNAL` | da. Eine Routine je Datei, kein `DATA`. Konstante bleibt geladen, `DYNAMIC` liest neu |
 | 6.35 | `FILE` | da |
-| 6.36 | `FOR` kurz und lang, `STEP` | da |
+| 6.36 | `FOR` kurz und lang, `STEP` | da, auch mit indiziertem Zähler, `DOWNTO`, `NEXT` und `ENDFOR` |
 | 6.37 | `FUNC` | da |
 | 6.38 | `IMPORT` ohne Umgebungsnamen, auch Felder mit `()` | da |
 | 6.38 | `IMPORT name:` | da. `_program` ist das Hauptprogramm |
@@ -89,16 +89,16 @@ Der feste Programmsatz liegt unter `examples/opencomal/` und läuft in `TestOpen
 | 6.41 | `IF` kurz und lang, `THEN` darf entfallen | da |
 | 6.42 | `INPUT` mit Prompt, `INPUT FILE` | da |
 | 6.42 | ein Wert auf jedes Element eines Feldes | da, auch bei `INPUT FILE` |
-| 6.43 | `LIST` mit Bereich, Name und Datei | da |
+| 6.43 | `LIST` mit Bereich, Name und Datei | da. `EXTERNAL` belegt eine Zeile und öffnet keinen Block |
 | 6.44 | `LOCAL` | da, auch Skalare und in einer offenen Prozedur |
 | 6.45 | `LOAD` mit Namen | da |
-| 6.45 | `LOAD` ohne Namen | da, letzter Name von `LOAD` oder `SAVE` |
+| 6.45 | `LOAD` ohne Namen | da, letzter Name von `LOAD`, `SAVE` oder `RUN` |
 | 6.46 | `LOOP`, `EXIT`, `EXIT WHEN` | da |
 | 6.47 | `NAME` | da. Jedes Lesen rechnet den Ausdruck im Aufrufer neu. Zuweisung ist ein Fehler |
 | 6.48 | `NEW` | da |
 | 6.49 | `NULL` | da |
 | 6.50 | `OF` | da, darf bei `CASE` entfallen |
-| 6.51 | `OPEN` mit `READ`, `WRITE`, `APPEND`, `RANDOM` | da |
+| 6.51 | `OPEN` mit `READ`, `WRITE`, `APPEND`, `RANDOM` | da. Bei `RANDOM` gelten `READ ONLY` und `READONLY` |
 | 6.52 | `OS`, `PASS` | da. Eine leere Zeichenkette öffnet keine Shell |
 | 6.53 | `OTHERWISE` | da |
 | 6.54 | `PAGE` | da. Löscht den Bildschirm mit einer ANSI-Folge |
@@ -118,9 +118,9 @@ Der feste Programmsatz liegt unter `examples/opencomal/` und läuft in `TestOpen
 | 6.65 | `RESTORE` | da |
 | 6.65a | `RETRY` | da |
 | 6.66 | `RETURN` | da |
-| 6.67 | `RUN` | da |
+| 6.67 | `RUN` | da. Ohne Argument am Prompt, mit Zeichenkettenausdruck auch im Programm. Das Ziel wird vor dem Wechsel geprüft |
 | 6.68 | `SAVE` mit Namen, Text und `.ccml` | da |
-| 6.68 | `SAVE` ohne Namen | da, letzter Name von `LOAD` oder `SAVE` |
+| 6.68 | `SAVE` ohne Namen | da, letzter Name von `LOAD`, `SAVE` oder `RUN` |
 | 6.69 | `SELECT OUTPUT` | da. Leerer Name stellt den Bildschirm wieder her. Bestehende Datei wird fortgeschrieben |
 | 6.70 | `SELECT INPUT` | da. Leerer Name stellt die Tastatur wieder her |
 | 6.71 | `SCAN` | da |
@@ -153,6 +153,7 @@ Der feste Programmsatz liegt unter `examples/opencomal/` und läuft in `TestOpen
 | --- | --- |
 | `examples/opencomal/expr.cml` | Zuweisung, `DIV`, `MOD`, `IN`, `NOT`, `AND`, `OR`, die vorhandenen Funktionen, Grenze 32767, 40 Zeichen, `;` |
 | `examples/opencomal/structure.cml` | `IF`/`ELIF`, `FOR`/`DOWNTO`, `WHILE`, `REPEAT`, `CASE` |
+| `examples/opencomal/compat.cml` | Potenzen und Vorzeichen, Teilzeichenketten von Feldelementen, indizierte `FOR`-Zähler |
 | `examples/opencomal/routine.cml` | `PROC`, `FUNC`, `REF`, `CLOSED`, `IMPORT`, Feldparameter |
 | `examples/opencomal/array.cml` | `DIM` mit unterer Grenze und `OF`, Teilzeichenkette, `DATA`, `RESTORE`, `EOD` |
 | `examples/opencomal/trap.cml` | `TRAP`, `ERRTEXT$`, `ERRLINE` |

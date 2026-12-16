@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -34,13 +35,10 @@ type comalFile struct {
 	mode      fileMode
 	readOnly  bool
 	writeOnly bool
-	lines     []string
-	pos       int
+	scanner   *bufio.Scanner
+	ready     bool // Das aktuelle Scanner-Token wurde von EOF vorgelesen.
 	recLen    int
-	data      []byte
-	pending   []string
-	pendPos   int
-	usePend   bool
+	pending   string // Ungelesener Teil des aktuellen RANDOM-Satzes.
 }
 
 // CloseFiles schließt alle offenen Dateien.
@@ -108,22 +106,15 @@ func openComal(name string, s *parser.OpenStmt, recLen int) (*comalFile, error) 
 		if err != nil {
 			return nil, fileErr(name, err)
 		}
-		return loadSequential(f, name, fileRead)
+		sc := bufio.NewScanner(f)
+		sc.Buffer(make([]byte, 0, 64*1024), 1024*1024)
+		return &comalFile{f: f, mode: fileRead, scanner: sc}, nil
 	case parser.OpenAppend:
-		f, err := os.OpenFile(name, os.O_RDWR, 0)
+		f, err := os.OpenFile(name, os.O_RDWR|os.O_APPEND, 0)
 		if err != nil {
 			return nil, fileErr(name, err)
 		}
-		cf, err := loadSequential(f, name, fileAppend)
-		if err != nil {
-			return nil, err
-		}
-		if _, err := cf.f.Seek(0, io.SeekEnd); err != nil {
-			cf.f.Close()
-			return nil, fileErr(name, err)
-		}
-		cf.pos = len(cf.lines)
-		return cf, nil
+		return &comalFile{f: f, mode: fileAppend}, nil
 	case parser.OpenRandom:
 		flag := os.O_RDWR
 		if s.ReadOnly {
@@ -135,36 +126,22 @@ func openComal(name string, s *parser.OpenStmt, recLen int) (*comalFile, error) 
 		if err != nil {
 			return nil, fileErr(name, err)
 		}
-		data, err := io.ReadAll(f)
+		info, err := f.Stat()
 		if err != nil {
 			f.Close()
 			return nil, fileErr(name, err)
 		}
-		if len(data)%recLen != 0 {
+		if info.Size()%int64(recLen) != 0 {
 			f.Close()
 			return nil, fmt.Errorf("Dateilänge passt nicht zur Satzlänge")
 		}
 		return &comalFile{
-			f: f, mode: fileRandom, recLen: recLen, data: data,
+			f: f, mode: fileRandom, recLen: recLen,
 			readOnly: s.ReadOnly, writeOnly: s.WriteOnly,
 		}, nil
 	default:
 		return nil, fmt.Errorf("READ, WRITE, APPEND oder RANDOM erwartet")
 	}
-}
-
-func loadSequential(f *os.File, name string, mode fileMode) (*comalFile, error) {
-	sc := bufio.NewScanner(f)
-	sc.Buffer(make([]byte, 0, 64*1024), 1024*1024)
-	var lines []string
-	for sc.Scan() {
-		lines = append(lines, sc.Text())
-	}
-	if err := sc.Err(); err != nil {
-		f.Close()
-		return nil, fileErr(name, err)
-	}
-	return &comalFile{f: f, mode: mode, lines: lines}, nil
 }
 
 func fileErr(name string, err error) error {
@@ -206,15 +183,23 @@ func (m *machine) closeFile(n int) error {
 }
 
 func (m *machine) doReadFile(s *parser.ReadFileStmt) error {
-	f, rec, err := m.bindFile(s.File, s.Rec, false)
+	return m.readFile(s.File, s.Rec, s.Vars, false)
+}
+
+func (m *machine) doInputFile(s *parser.InputStmt) error {
+	return m.readFile(s.File, s.Rec, s.Vars, true)
+}
+
+func (m *machine) readFile(file, record parser.Expr, vars []parser.LValue, text bool) error {
+	f, rec, err := m.bindFile(file, record, false)
 	if err != nil {
 		return err
 	}
 	if err := f.startRead(rec); err != nil {
 		return err
 	}
-	for _, lv := range s.Vars {
-		if err := m.transferIn(f, lv, false); err != nil {
+	for _, lv := range vars {
+		if err := m.transferIn(f, lv, text); err != nil {
 			return err
 		}
 	}
@@ -226,21 +211,28 @@ func (m *machine) doWriteFile(s *parser.WriteStmt) error {
 	if err != nil {
 		return err
 	}
-	var lines []string
-	for _, lv := range s.Vars {
-		vals, err := m.valuesFrom(lv)
+	// Erst alle Variablen auswerten, damit ein Fehler keine Teilausgabe erzeugt.
+	groups := make([][]Value, len(s.Vars))
+	for i, lv := range s.Vars {
+		vals, err := m.valuesFrom(lv, i+1 < len(s.Vars))
 		if err != nil {
 			return err
 		}
+		groups[i] = vals
+	}
+	out := f.output()
+	for _, vals := range groups {
 		for _, v := range vals {
 			line, err := encodeTyped(v)
 			if err != nil {
 				return err
 			}
-			lines = append(lines, line)
+			if err := out.line(line); err != nil {
+				return err
+			}
 		}
 	}
-	return f.store(rec, lines)
+	return out.finish(rec)
 }
 
 func (m *machine) doPrintFile(s *parser.PrintStmt) error {
@@ -253,22 +245,6 @@ func (m *machine) doPrintFile(s *parser.PrintStmt) error {
 		return err
 	}
 	return f.store(rec, lines)
-}
-
-func (m *machine) doInputFile(s *parser.InputStmt) error {
-	f, rec, err := m.bindFile(s.File, s.Rec, false)
-	if err != nil {
-		return err
-	}
-	if err := f.startRead(rec); err != nil {
-		return err
-	}
-	for _, lv := range s.Vars {
-		if err := m.transferIn(f, lv, true); err != nil {
-			return err
-		}
-	}
-	return nil
 }
 
 func (m *machine) printLines(s *parser.PrintStmt) ([]string, error) {
@@ -312,15 +288,26 @@ func (m *machine) builtinEof(v Value) (Value, error) {
 	if f == nil {
 		return Value{}, fmt.Errorf("Datei %d ist nicht offen", n)
 	}
-	end := 0
-	if f.mode == fileRandom {
-		if len(f.data) == 0 {
-			end = 1
+	end := int64(1)
+	switch f.mode {
+	case fileRead:
+		ok, err := f.peekLine()
+		if err != nil {
+			return Value{}, err
 		}
-	} else if f.pos >= len(f.lines) {
-		end = 1
+		if ok {
+			end = 0
+		}
+	case fileRandom:
+		info, err := f.f.Stat()
+		if err != nil {
+			return Value{}, fileErr(f.f.Name(), err)
+		}
+		if info.Size() != 0 {
+			end = 0
+		}
 	}
-	return Value{Kind: valInt, Int: int64(end)}, nil
+	return Value{Kind: valInt, Int: end}, nil
 }
 
 func (m *machine) fileNumber(e parser.Expr) (int, error) {
@@ -416,147 +403,156 @@ func (f *comalFile) allow(writing bool) error {
 }
 
 func (f *comalFile) startRead(rec int) error {
-	f.usePend = false
-	f.pending = nil
-	f.pendPos = 0
 	if f.mode != fileRandom {
 		return nil
 	}
+	f.pending = ""
 	off, err := f.recordOff(rec)
 	if err != nil {
 		return err
 	}
-	end := off + f.recLen
-	if end > len(f.data) {
-		return fmt.Errorf("Dateiende")
+	buf := make([]byte, f.recLen)
+	if _, err := f.f.ReadAt(buf, off); err != nil {
+		if err == io.EOF {
+			return fmt.Errorf("Dateiende")
+		}
+		return fileErr(f.f.Name(), err)
 	}
-	f.pending = unpackRecord(f.data[off:end])
-	f.usePend = true
+	f.pending = strings.TrimRight(strings.TrimRight(string(buf), "\x00"), "\n")
 	return nil
 }
 
 func (f *comalFile) store(rec int, lines []string) error {
-	if f.mode == fileRandom {
-		return f.writeRecord(rec, lines)
-	}
+	out := f.output()
 	for _, line := range lines {
-		if err := f.appendRaw(line); err != nil {
+		if err := out.line(line); err != nil {
 			return err
 		}
 	}
+	return out.finish(rec)
+}
+
+// Nur RANDOM sammelt die Ausgabe einer Anweisung in einem festen Satz.
+type fileOutput struct {
+	file   *comalFile
+	record []byte
+	pos    int
+}
+
+func (f *comalFile) output() fileOutput {
+	out := fileOutput{file: f}
+	if f.mode == fileRandom {
+		out.record = make([]byte, f.recLen)
+	}
+	return out
+}
+
+func (out *fileOutput) line(line string) error {
+	if out.record == nil {
+		_, err := fmt.Fprintln(out.file.f, line)
+		return err
+	}
+	if len(line) >= len(out.record)-out.pos {
+		return fmt.Errorf("Datensatz zu lang")
+	}
+	out.pos += copy(out.record[out.pos:], line)
+	out.record[out.pos] = '\n'
+	out.pos++
 	return nil
 }
 
-func (f *comalFile) appendRaw(line string) error {
-	if _, err := fmt.Fprintln(f.f, line); err != nil {
-		return err
+func (out *fileOutput) finish(rec int) error {
+	if out.record == nil {
+		return nil
 	}
-	f.lines = append(f.lines, line)
-	f.pos = len(f.lines)
-	return nil
-}
-
-func (f *comalFile) writeRecord(rec int, lines []string) error {
-	packed, err := packRecord(lines, f.recLen)
+	off, err := out.file.recordOff(rec)
 	if err != nil {
 		return err
 	}
-	off, err := f.recordOff(rec)
-	if err != nil {
-		return err
-	}
-	end := off + f.recLen
-	if end > len(f.data) {
-		extra := make([]byte, end-len(f.data))
-		if _, err := f.f.WriteAt(extra, int64(len(f.data))); err != nil {
-			return fmt.Errorf("Datei: %w", err)
-		}
-		f.data = append(f.data, extra...)
-	}
-	copy(f.data[off:end], packed)
-	if _, err := f.f.WriteAt(packed, int64(off)); err != nil {
+	// Hinter dem Dateiende bleiben übersprungene Sätze mit Nullen gefüllt.
+	if _, err := out.file.f.WriteAt(out.record, off); err != nil {
 		return fmt.Errorf("Datei: %w", err)
 	}
 	return nil
 }
 
-func (f *comalFile) recordOff(rec int) (int, error) {
+func (f *comalFile) recordOff(rec int) (int64, error) {
 	off := int64(rec-1) * int64(f.recLen)
 	if rec < 1 || off < 0 || off > maxFileBytes || off+int64(f.recLen) > maxFileBytes {
 		return 0, fmt.Errorf("Datensatznummer außerhalb")
 	}
-	return int(off), nil
+	return off, nil
+}
+
+func (f *comalFile) peekLine() (bool, error) {
+	if !f.ready && f.scanner.Err() == nil {
+		f.ready = f.scanner.Scan()
+	}
+	if err := f.scanner.Err(); err != nil {
+		return false, fileErr(f.f.Name(), err)
+	}
+	return f.ready, nil
 }
 
 func (f *comalFile) takeLine() (string, error) {
-	if f.usePend {
-		if f.pendPos >= len(f.pending) {
+	if f.mode == fileRandom {
+		if f.pending == "" {
 			return "", fmt.Errorf("Dateiende")
 		}
-		s := f.pending[f.pendPos]
-		f.pendPos++
-		return s, nil
+		line, rest, _ := strings.Cut(f.pending, "\n")
+		f.pending = rest
+		return line, nil
 	}
-	if f.pos >= len(f.lines) {
+	ok, err := f.peekLine()
+	if err != nil {
+		return "", err
+	}
+	if !ok {
 		return "", fmt.Errorf("Dateiende")
 	}
-	line := f.lines[f.pos]
-	f.pos++
-	return line, nil
+	f.ready = false
+	return f.scanner.Text(), nil
 }
 
 func (m *machine) transferIn(f *comalFile, lv parser.LValue, text bool) error {
 	name := strings.ToUpper(lv.Name)
-	parse := func(line string) (Value, error) {
+	readValue := func() (Value, error) {
+		line, err := f.takeLine()
+		if err != nil {
+			return Value{}, err
+		}
 		if text {
 			return parseField(line, name)
 		}
 		return decodeTyped(line)
 	}
-	if len(lv.Index) == 0 && lv.Sub == nil {
-		if s, ok := m.env.find(name); ok && s.arr != nil {
-			limit := arrayLimit(s)
-			if text {
-				line, err := f.takeLine()
-				if err != nil {
-					return err
-				}
-				v, err := parse(line)
-				if err != nil {
-					return err
-				}
-				return fillArray(name, s, v)
+	s, array := m.wholeArray(lv)
+	if array && !text {
+		limit := arrayLimit(s)
+		for i := range s.arr.elems {
+			v, err := readValue()
+			if err != nil {
+				return err
 			}
-			for i := range s.arr.elems {
-				line, err := f.takeLine()
-				if err != nil {
-					return err
-				}
-				v, err := parse(line)
-				if err != nil {
-					return err
-				}
-				val, err := coerceLimit(name, v, limit)
-				if err != nil {
-					return err
-				}
-				s.arr.elems[i] = val
+			val, err := coerceLimit(name, v, limit)
+			if err != nil {
+				return err
 			}
-			return nil
+			s.arr.elems[i] = val
 		}
+		return nil
 	}
-	line, err := f.takeLine()
+	v, err := readValue()
 	if err != nil {
 		return err
 	}
-	v, err := parse(line)
-	if err != nil {
-		return err
+	if array {
+		return fillArray(name, s, v)
 	}
 	return m.assign(lv, v)
 }
 
-func (m *machine) valuesFrom(lv parser.LValue) ([]Value, error) {
+func (m *machine) valuesFrom(lv parser.LValue, snapshot bool) ([]Value, error) {
 	name := strings.ToUpper(lv.Name)
 	if lv.Sub != nil {
 		var ix []int
@@ -596,9 +592,11 @@ func (m *machine) valuesFrom(lv parser.LValue) ([]Value, error) {
 		return []Value{v}, nil
 	}
 	if s.arr != nil {
-		out := make([]Value, len(s.arr.elems))
-		copy(out, s.arr.elems)
-		return out, nil
+		// Spätere Indexausdrücke oder NAME-Parameter können das Feld verändern.
+		if snapshot {
+			return slices.Clone(s.arr.elems), nil
+		}
+		return s.arr.elems, nil
 	}
 	return []Value{s.val}, nil
 }
@@ -634,29 +632,6 @@ func decodeTyped(line string) (Value, error) {
 		return Value{}, fmt.Errorf("Datei beschädigt")
 	}
 	return Value{Kind: valInt, Int: n}, nil
-}
-
-func packRecord(lines []string, recLen int) ([]byte, error) {
-	var b strings.Builder
-	for _, ln := range lines {
-		b.WriteString(ln)
-		b.WriteByte('\n')
-	}
-	if b.Len() > recLen {
-		return nil, fmt.Errorf("Datensatz zu lang")
-	}
-	rec := make([]byte, recLen)
-	copy(rec, b.String())
-	return rec, nil
-}
-
-func unpackRecord(rec []byte) []string {
-	s := strings.TrimRight(string(rec), "\x00")
-	s = strings.TrimRight(s, "\n")
-	if s == "" {
-		return nil
-	}
-	return strings.Split(s, "\n")
 }
 
 func encodeString(s string) string {

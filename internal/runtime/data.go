@@ -466,14 +466,19 @@ func (m *machine) substr(name string, ix []int, startE, endE parser.Expr) (Value
 	if err != nil {
 		return Value{}, err
 	}
-	start, end, err := m.substrBounds(startE, endE, len([]rune(cur)))
+	return m.sliceString(cur, startE, endE)
+}
+
+func (m *machine) sliceString(cur string, startE, endE parser.Expr) (Value, error) {
+	chars := []rune(cur)
+	start, end, err := m.substrBounds(startE, endE, len(chars))
 	if err != nil {
 		return Value{}, err
 	}
-	if start < 1 || end > len([]rune(cur)) || start > end {
+	if start < 1 || end > len(chars) || start > end {
 		return Value{}, fmt.Errorf("Teilzeichenkette außerhalb")
 	}
-	return Value{Kind: valStr, Str: string([]rune(cur)[start-1 : end])}, nil
+	return Value{Kind: valStr, Str: string(chars[start-1 : end])}, nil
 }
 
 func (m *machine) assignSubstr(lv parser.LValue, v Value) error {

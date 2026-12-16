@@ -39,9 +39,18 @@ func FormatRange(lines []program.Line, from, to int) string {
 func ProcSpan(lines []program.Line, name string) (from, to int, err error) {
 	var stack []bool
 	for _, ln := range lines {
-		_, stmt := renderBody(ln.Source)
+		stmt, _, err := ln.Parse()
+		if err != nil {
+			continue
+		}
 		switch s := stmt.(type) {
 		case *parser.ProcStmt:
+			if s.File != nil {
+				if len(stack) == 0 && s.Name == name {
+					return ln.Number, ln.Number, nil
+				}
+				continue
+			}
 			if len(stack) == 0 {
 				if s.Name != name {
 					continue
@@ -83,7 +92,10 @@ func formatLines(lines []program.Line, from, to int) string {
 	var stack []block
 	out := make([]string, 0, len(lines))
 	for _, ln := range lines {
-		body, stmt := renderBody(ln.Source)
+		if ln.Number > to {
+			break
+		}
+		stmt, tokens, err := ln.Parse()
 		level := len(stack)
 		switch stmt.(type) {
 		case *parser.ElseStmt, *parser.ElifStmt:
@@ -115,14 +127,18 @@ func formatLines(lines []program.Line, from, to int) string {
 		case *parser.EndProcStmt:
 			level, stack = outdent(stack, blockProc, level)
 		}
-		if ln.Number >= from && ln.Number <= to {
+		if ln.Number >= from {
+			var body string
+			if err != nil {
+				body = strings.TrimSpace(ln.Body())
+			} else {
+				// Die Spalten der Token beziehen sich auf den getrimmten Text.
+				body = renderBody(strings.TrimSpace(ln.Source), tokens)
+			}
 			indent := strings.Repeat("  ", level)
-			switch {
-			case body == "":
+			if body == "" {
 				out = append(out, fmt.Sprintf("%04d", ln.Number))
-			case indent == "":
-				out = append(out, fmt.Sprintf("%04d %s", ln.Number, body))
-			default:
+			} else {
 				out = append(out, fmt.Sprintf("%04d %s%s", ln.Number, indent, body))
 			}
 		}
@@ -148,7 +164,9 @@ func formatLines(lines []program.Line, from, to int) string {
 		case *parser.LoopStmt:
 			stack = append(stack, blockLoop)
 		case *parser.ProcStmt:
-			stack = append(stack, blockProc)
+			if s.File == nil {
+				stack = append(stack, blockProc)
+			}
 		}
 	}
 	return strings.Join(out, "\n")
@@ -164,22 +182,8 @@ func outdent(stack []block, kind block, level int) (int, []block) {
 	return level, stack[:len(stack)-1]
 }
 
-func renderBody(source string) (string, parser.Stmt) {
+func renderBody(source string, tokens []tokenizer.Token) string {
 	comment := trailingComment(source)
-	tokens, err := tokenizer.Tokenize(source)
-	if err != nil {
-		return strings.TrimSpace(source), nil
-	}
-	if len(tokens) > 0 {
-		if _, ok, _ := tokenizer.IsLineNumber(tokens[0]); ok {
-			tokens = tokens[1:]
-		}
-	}
-	stmt, err := parser.Parse(tokens)
-	if err != nil {
-		text := strings.TrimSpace(stripNumber(source))
-		return text, nil
-	}
 	body := joinTokens(source, tokens)
 	if comment != "" {
 		if body == "" {
@@ -188,29 +192,26 @@ func renderBody(source string) (string, parser.Stmt) {
 			body += " " + comment
 		}
 	}
-	return body, stmt
-}
-
-func stripNumber(source string) string {
-	tokens, err := tokenizer.Tokenize(source)
-	if err != nil || len(tokens) == 0 {
-		return source
-	}
-	if _, ok, _ := tokenizer.IsLineNumber(tokens[0]); !ok {
-		return source
-	}
-	end := tokens[0].Column - 1 + len(tokens[0].Text)
-	if end > len(source) {
-		return ""
-	}
-	return source[end:]
+	return body
 }
 
 func joinTokens(source string, tokens []tokenizer.Token) string {
 	var b strings.Builder
+	random := false
 	for i, tok := range tokens {
 		if i > 0 && spaced(tokens[i-1].Kind, tok.Kind) {
 			b.WriteByte(' ')
+		}
+		switch tok.Kind {
+		case tokenizer.Random:
+			random = true
+		case tokenizer.Semi:
+			random = false
+		case tokenizer.Ident:
+			if random && tokens[i-1].Kind == tokenizer.Read && tok.Text == "ONLY" {
+				b.WriteString("ONLY")
+				continue
+			}
 		}
 		b.WriteString(renderToken(source, tok))
 	}

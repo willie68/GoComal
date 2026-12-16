@@ -109,48 +109,27 @@ func (m *machine) invoke(name string, args []parser.Expr, asFunc bool) (Value, e
 	m.hasRet = false
 	pc := proc.Start
 	for pc >= 0 && pc < proc.End {
-		if m.escapeHit() {
-			m.noteStop(pc)
-			return Value{}, errEscape
-		}
-		next, err := m.execLine(pc)
-		next, err = m.trap(pc, next, err)
+		next, err := m.step(pc)
 		if errors.Is(err, errReturn) {
-			if proc.IsFunc && !m.hasRet {
-				m.popCall()
-				return Value{}, &lineError{Line: proc.image.lines[proc.End].Number, Err: fmt.Errorf("Funktion ohne RETURN")}
-			}
-			v := m.ret
-			m.popCall()
-			return v, nil
+			break
 		}
 		if err != nil {
-			if errors.Is(err, errEscape) {
-				if !m.paused {
-					m.noteStop(pc)
-				}
-				return Value{}, err
+			// Unterbrechungen behalten den Aufruf für CON, END beendet den Lauf.
+			if !errors.Is(err, errEscape) && !errors.Is(err, errStop) && !errors.Is(err, errEnd) {
+				m.popCall()
 			}
-			if errors.Is(err, errStop) || errors.Is(err, errEnd) {
-				if errors.Is(err, errStop) {
-					m.noteStop(pc + 1)
-				}
-				return Value{}, err
-			}
-			m.popCall()
-			var le *lineError
-			if errors.As(err, &le) {
-				return Value{}, err
-			}
-			return Value{}, &lineError{Line: proc.image.lines[pc].Number, Err: err}
+			return Value{}, err
 		}
 		pc = next
 	}
-	if proc.IsFunc && !m.hasRet {
-		m.popCall()
+	v, hasRet := m.ret, m.hasRet
+	m.popCall()
+	if proc.IsFunc && !hasRet {
 		return Value{}, &lineError{Line: proc.image.lines[proc.End].Number, Err: fmt.Errorf("Funktion ohne RETURN")}
 	}
-	m.popCall()
+	if proc.IsFunc {
+		return v, nil
+	}
 	return Value{}, nil
 }
 

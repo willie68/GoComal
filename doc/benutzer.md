@@ -31,7 +31,7 @@ Fehler erscheinen als `err: …`.
 
 ## 2. Programm
 
-Eine Programmzeile besteht aus einer Zeilennummer, einer Anweisung und einem optionalen Kommentar. Die Nummer dient nur der Bearbeitung. Es liegt immer ein Programm im Speicher.
+Jede `ENV`-Umgebung hat einen eigenen Programmspeicher. Beim Start ist `MAIN` aktiv. Die Zeilennummern bestimmen die Reihenfolge der Programmzeilen.
 
 Eine Zeile, die mit einer Zahl von 1 bis 9999 beginnt, wird gespeichert. Dieselbe Nummer ersetzt die alte Zeile. Eine Zeile, die nur aus der Nummer besteht, löscht sie. Gespeichert wird nur, was der Parser annimmt.
 
@@ -49,11 +49,11 @@ Alles andere wird sofort ausgeführt: Kommandos und einzelne Anweisungen.
 7
 ```
 
-Pro Zeile steht eine Anweisung. `//` leitet einen Kommentar bis zum Zeilenende ein. Innerhalb einer Zeichenkette bleibt `//` Text. `SAVE` und `LIST` behalten Kommentare.
+Mehrere einfache Anweisungen lassen sich mit `;` trennen. `//` leitet einen Kommentar bis zum Zeilenende ein. Innerhalb einer Zeichenkette bleibt `//` Text. `SAVE` und `LIST` behalten Kommentare.
 
 Schlüsselwörter und Namen unterscheiden keine Groß- und Kleinschreibung. `LIST` schreibt Schlüsselwörter groß, rückt `IF`, Schleifen und `PROC`/`FUNC` um zwei Leerzeichen ein und lässt die Schreibweise der Namen so, wie sie eingegeben wurden. Die Zeilennummern erscheinen vierstellig.
 
-Vor `RUN` und bei `SCAN` wird die Struktur geprüft. Offen oder kreuzweise verschachtelt heißt: es wird nichts ausgeführt. Jedes `IF` braucht `ENDIF`, jedes `CASE` ein `ENDCASE`, jedes `FOR` ein `ENDFOR` oder `NEXT`, jedes `WHILE` ein `ENDWHILE`, jedes `REPEAT` ein `UNTIL`, jedes `LOOP` ein `ENDLOOP`, jedes `PROC` ein `ENDPROC` und jedes `FUNC` ein `ENDFUNC`. Dieselbe Prozedur oder Marke darf nur einmal vorkommen. `SCAN` meldet bei Erfolg nichts.
+Vor `RUN` und bei `SCAN` wird die Struktur geprüft. Offen oder kreuzweise verschachtelt heißt: es wird nichts ausgeführt. Mehrzeilige Blöcke brauchen einen passenden Abschluss: `IF` und `ENDIF`, `CASE` und `ENDCASE`, `FOR` und `ENDFOR` oder `NEXT`, `WHILE` und `ENDWHILE`, `REPEAT` und `UNTIL`, `LOOP` und `ENDLOOP`, `PROC` und `ENDPROC`, `FUNC` und `ENDFUNC`. Eine `EXTERNAL`-Deklaration steht für sich. `LIST name` zeigt dafür nur die Deklarationszeile. Dieselbe Prozedur oder Marke darf nur einmal vorkommen. `SCAN` meldet bei Erfolg nichts.
 
 ## 3. Variablen
 
@@ -84,12 +84,13 @@ Zeichenketten stehen in doppelten Anführungszeichen. Ein Anführungszeichen im 
 Operatoren, von eng nach lose:
 
 1. `^` und `↑`, rechts nach links: `2^3^2` ist 512
-2. `*`, `/`, `DIV`, `MOD`
-3. `+`, `-`, auch als Vorzeichen. `+` hängt Zeichenketten aneinander
-4. `<`, `<=`, `=`, `>=`, `>`, `<>` und `IN`
-5. `NOT`
-6. `AND` und `AND THEN`
-7. `OR`, `OR THEN` und `EOR`
+2. Vorzeichen `+`, `-`: `-2^2` ist −4, `(-2)^2` ist 4, `2^-2` ist 0,25
+3. `*`, `/`, `DIV`, `MOD`
+4. `+`, `-`. `+` hängt Zeichenketten aneinander
+5. `<`, `<=`, `=`, `>=`, `>`, `<>` und `IN`
+6. `NOT`
+7. `AND` und `AND THEN`
+8. `OR`, `OR THEN` und `EOR`
 
 `AND`, `OR`, `EOR` und `NOT` sind logisch und liefern 0 oder 1. `EOR` ist wahr, wenn genau eine Seite wahr ist. `DIV` teilt ganzzahlig Richtung 0: `-7 DIV 2` ist −3. Der zweite Operand von `MOD` muss positiv sein. Division durch 0 ist ein Fehler.
 
@@ -209,6 +210,8 @@ ENDIF
 ### FOR
 
 `FOR` zählt einschließlich der Grenzen. `STEP` setzt die Schrittweite, sonst ist sie 1. `DOWNTO` zählt abwärts und dreht ein angegebenes `STEP` um: `FOR i#:=10 DOWNTO 0 STEP -1` läuft deshalb nicht. `ENDFOR` oder `NEXT` schließen die Schleife. Der Variablenname dahinter ist optional. Liegt der Start schon hinter dem Ende, wird der Rumpf übersprungen.
+
+Auch ein numerisches Feldelement kann zählen: `FOR a(9):=10 DOWNTO 0 STEP 2 PRINT a(9)`. Die Schleife wertet die Indizes beim Eintritt einmal aus. Bei der Langform bleibt der Abschluss leer (`NEXT`) oder wiederholt das Ziel mit denselben Indexausdrücken (`NEXT a(9)`). Das gilt auch für `ENDFOR`.
 
 Gedruckt werden `1`, `2` und `3`.
 
@@ -398,6 +401,8 @@ Geschachtelte `PROC`- und `FUNC`-Definitionen sind nur innerhalb einer Prozedur 
 
 `s$(start:ende)` ist die Teilzeichenkette, Positionen ab 1, beide Enden einschließlich. Die Zuweisung füllt den Ausschnitt auf seine Breite auf und schneidet Überlänge mit Leerzeichen ab.
 
+Bei einem Feld steht der Ausschnitt hinter dem Index. `PRINT a$(1)(1:2)` zeigt die ersten beiden Zeichen von `a$(1)`. `a$(1)(1:2):="ab"` ersetzt sie.
+
 Gedruckt werden `10`, `11`, `12345`, `234` und `ab345`. Ohne `OF 5` bliebe `"123456789"` vollständig, und die letzte Zeile wäre `ab3456789`.
 
 ```
@@ -459,6 +464,8 @@ Hier wird `before` übersprungen. Gedruckt wird `after`.
 
 `OPEN FILE n,name$,READ` öffnet eine vorhandene Datei zum Lesen. `OPEN FILE n,name$,WRITE` legt sie neu an und schreibt sie von vorn. `OPEN FILE n,name$,APPEND` öffnet eine vorhandene Datei und schreibt hinter dem letzten Wert; fehlt sie, ist das ein Fehler. `n` ist eine Ganzzahl von 1 bis 32767. Dieselbe Nummer darf nicht zweimal offen sein. `CLOSE FILE n,m` schließt die genannten Dateien, `CLOSE` ohne Zusatz alle. `NEW`, `RUN` und `EXIT` schließen sie ebenfalls.
 
+GoComal liest sequenzielle Dateien zeilenweise. `EOF(n)` schaut nach, ob noch eine Zeile folgt, ohne sie zu verbrauchen. Lesefehler wie eine zu lange Zeile meldet der erste Zugriff darauf (`READ FILE`, `INPUT FILE` oder `EOF`), nicht schon `OPEN`.
+
 `WRITE FILE n: a,b$` schreibt Variablen. Ein Feld ohne Index schreibt alle Elemente. `READ FILE n: a,b$` liest sie wieder ein. Ein Feld ohne Index füllt alle Elemente. Danach steht der Lesezeiger hinter dem letzten gelesenen Wert. `EOF(n)` ist 1, wenn nichts mehr folgt. Lesen über das Ende hinaus ist ein Fehler. Eine zum Lesen geöffnete Datei nimmt kein Schreiben an, eine zum Schreiben geöffnete kein Lesen. Zum Lesen dessen, was gerade geschrieben wurde, die Datei schließen und mit `READ` neu öffnen.
 
 `READ`/`WRITE` speichern jeden Wert in einer eigenen Zeile. Zahlen erscheinen wie bei `PRINT`, Zeichenketten in Anführungszeichen. Ein Anführungszeichen in der Zeichenkette wird verdoppelt, ein Zeilenumbruch als `\n`.
@@ -483,7 +490,7 @@ CLOSE
 
 Die Datei `names.dat` entsteht im Arbeitsverzeichnis.
 
-`OPEN FILE n,name$,RANDOM länge` öffnet eine Datei mit fester Satzlänge in Bytes, von 1 bis 65535. Fehlt sie, wird sie angelegt. `READONLY` verbietet das Schreiben, `WRITEONLY` das Lesen. Jeder Zugriff nennt die Satznummer ab 1. Der Satz wird komplett ersetzt. Passt der Inhalt nicht hinein, ist das ein Fehler. Eine Satznummer hinter dem Ende füllt die Lücke mit leeren Sätzen. `EOF(n)` ist bei einer `RANDOM`-Datei 1, solange noch kein Satz existiert.
+`OPEN FILE n,name$,RANDOM länge` öffnet eine Datei mit fester Satzlänge in Bytes, von 1 bis 65535. Fehlt sie, wird sie außer bei `READ ONLY` angelegt. `READ ONLY` oder `READONLY` verbietet das Schreiben, `WRITEONLY` das Lesen. Jeder Zugriff nennt die Satznummer ab 1 und betrifft nur diesen Satz. Beim Schreiben wird der Satz komplett ersetzt. Passt der Inhalt nicht hinein, ist das ein Fehler. Eine Satznummer hinter dem Ende füllt die Lücke mit leeren Sätzen. `EOF(n)` ist bei einer `RANDOM`-Datei 1, solange noch kein Satz existiert.
 
 ```
 OPEN FILE 2,"rnd.dat",RANDOM 32
@@ -526,10 +533,11 @@ PRINT "yes"
 | Kommando | Wirkung |
 | --- | --- |
 | `RUN` | Prüft die Struktur und führt das Programm ab der kleinsten Zeilennummer aus. |
+| `RUN "datei.cml"` | Lädt, prüft und startet ein anderes Programm. |
 | `LIST` | Zeigt das Programm, einen Zeilenbereich oder eine `PROC`/`FUNC`. Ein Dateiname schreibt das Listing in eine Datei. |
 | `AUTO` | Vergibt beim Eingeben fortlaufende Zeilennummern. |
 | `NEW` | Löscht das Programm. |
-| `LOAD` | Ersetzt das Programm durch eine Datei. Ohne Namen gilt die letzte Datei von `LOAD` oder `SAVE`. Der Lauf startet erst mit `RUN`. |
+| `LOAD` | Ersetzt das Programm durch eine Datei. Ohne Namen gilt die letzte Datei von `LOAD`, `SAVE` oder `RUN`. Der Lauf startet erst mit `RUN`. |
 | `SAVE` | Schreibt das Programm. Ohne Namen gilt die letzte Datei. `.cml` ist Text wie `LIST`, `.ccml` ist binär. |
 | `ENTER` | Fügt die Programmzeilen einer Textdatei ein. Gleich nummerierte Zeilen werden ersetzt, der Rest bleibt. |
 | `DEL`, `DELETE` | Löschen einen Zeilenbereich. Mit einer Zeichenkette löschen sie eine Datei. |
@@ -539,6 +547,8 @@ PRINT "yes"
 | `CON` | Setzt nach `STOP`, Strg+C oder einem nicht abgefangenen Fehler fort. |
 | `EXIT`, `QUIT` | Am Prompt beenden sie GoComal. Im Programm verlässt `EXIT` die nächste `LOOP`. `QUIT` gibt es nur am Prompt. |
 | `ENV` | Wechselt das Programm im Speicher. Ohne Namen listet es die Umgebungen. `MAIN` ist die erste. |
+
+`RUN prog$+".cml"` wertet den Dateinamen vor dem Wechsel aus. Das geht am Prompt und im Programm, auch mit `.ccml`. Ist die Datei leer, nicht lesbar oder syntaktisch bzw. strukturell fehlerhaft, bleibt das bisherige Programm erhalten. Im Programm kann `TRAP` diesen Fehler abfangen. Bei Erfolg beginnt ein neuer Lauf mit leeren Variablen und ohne Rückkehr zum Aufrufer. `RUN` ohne Dateinamen gibt es nur am Prompt.
 
 `LOAD`, `SAVE` und `ENTER` nehmen den Dateinamen in Anführungszeichen oder als Pfad. Eine Gerätenummer wie auf dem C64 wird ignoriert. `LOAD` und `SAVE` ohne Namen verwenden den letzten erfolgreichen Namen. Fehlt der noch, ist das ein Fehler. `ENTER` liest nur Text und erwartet Programmzeilen.
 
@@ -625,6 +635,7 @@ Hello, World
 | `examples/multi.cml` | Mehrere Anweisungen in einer Zeile |
 | `examples/opencomal/` | Fester Satz für die OpenComal-Kompatibilität |
 | `examples/opencomal/assign.cml` | `:+`, `:-`, `EOR`, Kurzschluss, Funktionen, Feld |
+| `examples/opencomal/compat.cml` | Potenzen, Teilzeichenketten von Feldelementen, indizierte `FOR`-Zähler |
 | `examples/opencomal/loop.cml` | `LOOP`, `EXIT`, `EXIT WHEN`, `NULL` |
 | `examples/opencomal/params.cml` | `LOCAL`, `NAME`, `PROC`-Parameter, `IMPORT _program:` |
 | `examples/opencomal/select.cml` | `SELECT OUTPUT`, `SELECT INPUT`, `DELETE` |

@@ -182,6 +182,14 @@ func TestParseFiles(t *testing.T) {
 	assert.True(t, op.ReadOnly)
 	assert.NotNil(t, op.RecLen)
 
+	assert.Equal(t, op, parse(t, `OPEN FILE 1,"a",RANDOM 40 read only`))
+	for _, suffix := range []string{"READ", "READ OTHER", "READ ONLY WRITEONLY"} {
+		tokens, err := tokenizer.Tokenize(`OPEN FILE 1,"a",RANDOM 40 ` + suffix)
+		require.NoError(t, err)
+		_, err = Parse(tokens)
+		require.Error(t, err, suffix)
+	}
+
 	st = parse(t, `OPEN FILE 2,"a",RANDOM 8 WRITEONLY`)
 	op, ok = st.(*OpenStmt)
 	require.True(t, ok)
@@ -215,6 +223,21 @@ func TestParseFiles(t *testing.T) {
 	wr, ok := st.(*WriteStmt)
 	require.True(t, ok)
 	assert.Nil(t, wr.Rec)
+}
+
+func TestBuiltinArgumentsAfterPrintSeparator(t *testing.T) {
+	for _, expr := range []string{"PI", "PI()", "ERRTEXT$", "DIR$()", "RND", "RND()", "RND(3)", "RND(1,3)", "LEN(\"a\")", "EOF(1)"} {
+		stmt := parse(t, "PRINT 1;"+expr)
+		items := stmt.(*PrintStmt).Exprs
+		require.Len(t, items, 2, expr)
+		require.IsType(t, &BuiltinExpr{}, items[1], expr)
+	}
+	for _, expr := range []string{"PI(1)", "RND(1,2,3)", "LEN", "ABS()", "EOF(1,2)"} {
+		tokens, err := tokenizer.Tokenize("PRINT 1;" + expr)
+		require.NoError(t, err)
+		_, err = Parse(tokens)
+		require.Error(t, err, expr)
+	}
 }
 
 func TestParseErrors(t *testing.T) {

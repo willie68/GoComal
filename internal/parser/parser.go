@@ -172,6 +172,16 @@ func (p *parser) statement() (Stmt, error) {
 		return &NullStmt{}, nil
 	case tokenizer.Stop:
 		return p.stopStmt()
+	case tokenizer.Run:
+		p.advance()
+		if !p.more() {
+			return nil, fmt.Errorf("RUN ohne Dateinamen nur im Direktmodus")
+		}
+		file, err := p.expr()
+		if err != nil {
+			return nil, err
+		}
+		return &RunStmt{File: file}, nil
 	case tokenizer.End:
 		p.advance()
 		return &EndStmt{}, nil
@@ -845,9 +855,18 @@ func (p *parser) openStmt() (Stmt, error) {
 			return nil, err
 		}
 		st.RecLen = length
-		if p.peek().Kind == tokenizer.ReadOnly {
-			st.ReadOnly = true
+		switch p.peek().Kind {
+		case tokenizer.ReadOnly:
 			p.advance()
+			st.ReadOnly = true
+		case tokenizer.Read:
+			p.advance()
+			// ONLY ist außerhalb dieses Zusatzes ein gültiger Variablenname.
+			if p.peek().Kind != tokenizer.Ident || p.peek().Text != "ONLY" {
+				return nil, fmt.Errorf("ONLY erwartet")
+			}
+			p.advance()
+			st.ReadOnly = true
 		}
 		if p.peek().Kind == tokenizer.WriteOnly {
 			if st.ReadOnly {
@@ -1105,14 +1124,10 @@ func canStartPrintItem(k tokenizer.Kind) bool {
 	switch k {
 	case tokenizer.Num, tokenizer.Str, tokenizer.Ident, tokenizer.LParen,
 		tokenizer.Plus, tokenizer.Minus, tokenizer.Not, tokenizer.True, tokenizer.False,
-		tokenizer.Eod, tokenizer.Tab,
-		tokenizer.Abs, tokenizer.Acs, tokenizer.Asn, tokenizer.Atn, tokenizer.Chr, tokenizer.Cos, tokenizer.Deg, tokenizer.Exp,
-		tokenizer.Frac, tokenizer.IntKw, tokenizer.Len, tokenizer.Ln, tokenizer.Log, tokenizer.Ord, tokenizer.Pi, tokenizer.Rad, tokenizer.Rnd,
-		tokenizer.Round, tokenizer.Sgn, tokenizer.Sin, tokenizer.Spc, tokenizer.Sqr, tokenizer.StrFunc, tokenizer.Tan,
-		tokenizer.Val, tokenizer.Err, tokenizer.ErrText, tokenizer.ErrLine, tokenizer.EofKw, tokenizer.DirStr, tokenizer.UnitStr:
+		tokenizer.Eod, tokenizer.Tab:
 		return true
 	default:
-		return false
+		return builtinArity(k) >= 0
 	}
 }
 
@@ -1229,13 +1244,23 @@ func (p *parser) elifStmt() (Stmt, error) {
 	return &ElifStmt{Cond: cond, Next: -1, After: -1}, nil
 }
 
+func (p *parser) forTarget() (LValue, error) {
+	target, err := p.lvalue()
+	if err != nil {
+		return LValue{}, err
+	}
+	if target.Sub != nil || strings.HasSuffix(target.Name, "$") || (target.Index != nil && len(target.Index) == 0) {
+		return LValue{}, fmt.Errorf("numerische Zählvariable erwartet")
+	}
+	return target, nil
+}
+
 func (p *parser) forStmt() (Stmt, error) {
 	p.advance()
-	name := p.peek()
-	if name.Kind != tokenizer.Ident {
-		return nil, fmt.Errorf("Variablenname erwartet")
+	target, err := p.forTarget()
+	if err != nil {
+		return nil, err
 	}
-	p.advance()
 	if p.peek().Kind != tokenizer.Assign && p.peek().Kind != tokenizer.Eq {
 		return nil, fmt.Errorf("Zuweisung erwartet")
 	}
@@ -1244,7 +1269,7 @@ func (p *parser) forStmt() (Stmt, error) {
 	if err != nil {
 		return nil, err
 	}
-	st := &ForStmt{Var: name.Text, From: from, After: -1}
+	st := &ForStmt{Target: target, From: from, After: -1}
 	switch p.peek().Kind {
 	case tokenizer.To:
 		p.advance()
@@ -1285,7 +1310,11 @@ func (p *parser) endFor() (Stmt, error) {
 	p.advance()
 	st := &EndForStmt{}
 	if p.peek().Kind == tokenizer.Ident {
-		st.Var = p.advance().Text
+		target, err := p.forTarget()
+		if err != nil {
+			return nil, err
+		}
+		st.Target = target
 	}
 	return st, nil
 }
@@ -1460,7 +1489,8 @@ func (p *parser) unary() (Expr, error) {
 		return &UnaryExpr{Op: tokenizer.Not, Expr: e}, nil
 	case tokenizer.Plus, tokenizer.Minus:
 		op := p.advance().Kind
-		e, err := p.unary()
+		// Potenzen binden vor dem Vorzeichen, auch bei negativen Exponenten.
+		e, err := p.binary(prec(tokenizer.Power))
 		if err != nil {
 			return nil, err
 		}
@@ -1470,37 +1500,61 @@ func (p *parser) unary() (Expr, error) {
 	}
 }
 
-func (p *parser) builtin(op tokenizer.Kind) (Expr, error) {
-	p.advance()
-	if (op == tokenizer.Rnd || op == tokenizer.ErrText || op == tokenizer.ErrLine || op == tokenizer.Pi || op == tokenizer.Err || op == tokenizer.DirStr || op == tokenizer.UnitStr) && p.peek().Kind != tokenizer.LParen {
-		return &BuiltinExpr{Op: op}, nil
+// builtinArity liefert die maximale Argumentzahl, bei anderen Token -1.
+// RND erlaubt als einzige Funktion auch weniger als das Maximum.
+func builtinArity(op tokenizer.Kind) int {
+	switch op {
+	case tokenizer.ErrText, tokenizer.ErrLine, tokenizer.Pi, tokenizer.Err, tokenizer.DirStr, tokenizer.UnitStr:
+		return 0
+	case tokenizer.Abs, tokenizer.Acs, tokenizer.Asn, tokenizer.Atn, tokenizer.Chr, tokenizer.Cos, tokenizer.Deg, tokenizer.Exp,
+		tokenizer.Frac, tokenizer.IntKw, tokenizer.Len, tokenizer.Ln, tokenizer.Log, tokenizer.Ord, tokenizer.Rad,
+		tokenizer.Round, tokenizer.Sgn, tokenizer.Sin, tokenizer.Spc, tokenizer.Sqr, tokenizer.StrFunc, tokenizer.Tan,
+		tokenizer.Val, tokenizer.EofKw:
+		return 1
+	case tokenizer.Rnd:
+		return 2
+	default:
+		return -1
 	}
-	if p.peek().Kind != tokenizer.LParen {
+}
+
+func (p *parser) builtin(op tokenizer.Kind, arity int) (Expr, error) {
+	p.advance()
+	if arity == 1 && p.peek().Kind != tokenizer.LParen {
 		return nil, fmt.Errorf("( erwartet")
 	}
 	args, err := p.argList()
 	if err != nil {
 		return nil, err
 	}
-	n := len(args)
-	switch op {
-	case tokenizer.Rnd:
-		if n > 2 {
-			return nil, fmt.Errorf("RND: zu viele Argumente")
-		}
-	case tokenizer.ErrText, tokenizer.ErrLine, tokenizer.Pi, tokenizer.Err, tokenizer.DirStr, tokenizer.UnitStr:
-		if n != 0 {
-			return nil, fmt.Errorf("%s: kein Argument erwartet", op.String())
-		}
-	default:
-		if n != 1 {
-			return nil, fmt.Errorf("%s: ein Argument erwartet", op.String())
-		}
+	switch {
+	case arity == 0 && len(args) != 0:
+		return nil, fmt.Errorf("%s: kein Argument erwartet", op.String())
+	case arity == 1 && len(args) != 1:
+		return nil, fmt.Errorf("%s: ein Argument erwartet", op.String())
+	case len(args) > arity:
+		return nil, fmt.Errorf("%s: zu viele Argumente", op.String())
 	}
 	return &BuiltinExpr{Op: op, Args: args}, nil
 }
 
 func (p *parser) primary() (Expr, error) {
+	base, err := p.atom()
+	if err != nil {
+		return nil, err
+	}
+	// Ein Ausschnitt kann auch hinter einem Feldzugriff oder Ausdruck stehen.
+	for p.peek().Kind == tokenizer.LParen && p.colonInParens() {
+		sub, err := p.substr()
+		if err != nil {
+			return nil, err
+		}
+		base = &SubstrExpr{Base: base, Start: sub.Start, End: sub.End}
+	}
+	return base, nil
+}
+
+func (p *parser) atom() (Expr, error) {
 	t := p.peek()
 	switch t.Kind {
 	case tokenizer.Num:
@@ -1518,22 +1572,10 @@ func (p *parser) primary() (Expr, error) {
 	case tokenizer.Eod:
 		p.advance()
 		return &EodExpr{}, nil
-	case tokenizer.Abs, tokenizer.Acs, tokenizer.Asn, tokenizer.Atn, tokenizer.Chr, tokenizer.Cos, tokenizer.Deg, tokenizer.Exp,
-		tokenizer.Frac, tokenizer.IntKw, tokenizer.Len, tokenizer.Ln, tokenizer.Log, tokenizer.Ord, tokenizer.Pi, tokenizer.Rad, tokenizer.Rnd,
-		tokenizer.Round, tokenizer.Sgn, tokenizer.Sin, tokenizer.Spc, tokenizer.Sqr, tokenizer.StrFunc, tokenizer.Tan,
-		tokenizer.Val, tokenizer.Err, tokenizer.ErrText, tokenizer.ErrLine, tokenizer.EofKw, tokenizer.DirStr, tokenizer.UnitStr:
-		return p.builtin(t.Kind)
 	case tokenizer.Ident:
 		name := p.advance().Text
-		if p.peek().Kind != tokenizer.LParen {
+		if p.peek().Kind != tokenizer.LParen || p.colonInParens() {
 			return &VarExpr{Name: name}, nil
-		}
-		if p.colonInParens() {
-			sub, err := p.substr()
-			if err != nil {
-				return nil, err
-			}
-			return &SubstrExpr{Name: name, Start: sub.Start, End: sub.End}, nil
 		}
 		args, err := p.argList()
 		if err != nil {
@@ -1552,6 +1594,9 @@ func (p *parser) primary() (Expr, error) {
 		p.advance()
 		return e, nil
 	default:
+		if arity := builtinArity(t.Kind); arity >= 0 {
+			return p.builtin(t.Kind, arity)
+		}
 		if name, ok := hardwareOnly(t.Kind); ok {
 			return nil, hardwareError(name)
 		}

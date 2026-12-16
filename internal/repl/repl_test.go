@@ -50,6 +50,44 @@ func TestDirectAndProgram(t *testing.T) {
 	assert.Equal(t, "", buf.String())
 }
 
+func TestRunFileExpression(t *testing.T) {
+	s, buf := session(t)
+	base := filepath.ToSlash(filepath.Join(t.TempDir(), "new program"))
+	require.NoError(t, os.WriteFile(base+".cml", []byte("10 PRINT 42\n"), 0600))
+	for _, cmd := range []string{
+		`10 PRINT "old"`, `DIM prog$ OF 512`, `prog$:="` + base + `"`,
+		`RUN prog$+".cml"`, `LIST`, `NEW`, `LOAD`, `RUN`,
+		`SAVE "` + base + `.ccml"`, `NEW`, `RUN "` + base + `.ccml"`,
+	} {
+		_, err := s.ExecuteLine(cmd)
+		require.NoError(t, err, cmd)
+	}
+	assert.Equal(t, "42\n0010 PRINT 42\n42\n42\n", buf.String())
+	assert.Equal(t, base+".ccml", s.Program.LastFile)
+}
+
+func TestFailedRunPreservesContinuation(t *testing.T) {
+	s, buf := session(t)
+	dir := filepath.ToSlash(t.TempDir())
+	for _, cmd := range []string{"10 n#:=7", "20 STOP", "30 PRINT n#", `SAVE "` + dir + `/old.cml"`, "RUN"} {
+		_, err := s.ExecuteLine(cmd)
+		require.NoError(t, err, cmd)
+	}
+	old := s.Program.List()
+	for name, src := range map[string]string{"empty": "", "syntax": "10 a:=", "block": "10 IF 1 THEN"} {
+		require.NoError(t, os.WriteFile(dir+"/"+name, []byte(src), 0600))
+	}
+	for _, cmd := range []string{`RUN ""`, "RUN 123", "10 RUN", `RUN "` + dir + `/missing"`, `RUN "` + dir + `/empty"`, `RUN "` + dir + `/syntax"`, `RUN "` + dir + `/block"`} {
+		_, err := s.ExecuteLine(cmd)
+		require.Error(t, err, cmd)
+		assert.Equal(t, old, s.Program.List())
+		assert.Equal(t, dir+"/old.cml", s.Program.LastFile)
+	}
+	_, err := s.ExecuteLine("CON")
+	require.NoError(t, err)
+	assert.Equal(t, "STOP\n7\n", buf.String())
+}
+
 func TestLoadRunExamples(t *testing.T) {
 	s, buf := session(t)
 	_, err := s.ExecuteLine(`LOAD "../../examples/hello.cml"`)
@@ -97,6 +135,35 @@ func TestLoadKeepsProgramOnSyntaxError(t *testing.T) {
 	_, err = s.ExecuteLine("LIST")
 	require.NoError(t, err)
 	assert.Equal(t, "0010 PRINT \"old\"\n", buf.String())
+}
+
+func TestLoadAndEnterValidateBeforeChangingProgram(t *testing.T) {
+	dir := t.TempDir()
+	bad := filepath.Join(dir, "bad.cml")
+	require.NoError(t, os.WriteFile(bad, []byte("10 PRINT 0\n50 x:="), 0600))
+	s, buf := session(t)
+	for _, cmd := range []string{"10 STOP", "20 PRINT 42", "RUN"} {
+		_, err := s.ExecuteLine(cmd)
+		require.NoError(t, err)
+	}
+	for _, cmd := range []string{"LOAD ", "ENTER "} {
+		_, err := s.ExecuteLine(cmd + bad)
+		require.ErrorContains(t, err, "Syntaxfehler in 50")
+		require.Equal(t, "10 STOP\n20 PRINT 42", s.Program.List())
+	}
+	_, err := s.ExecuteLine("CON")
+	require.NoError(t, err)
+	require.Equal(t, "STOP\n42\n", buf.String())
+
+	// Beim Laden darf noch ein Blockende fehlen.
+	require.NoError(t, os.WriteFile(bad, []byte("10 IF 1 THEN\n20 PRINT 2"), 0600))
+	require.NoError(t, s.Load(bad))
+	require.ErrorContains(t, s.Scan(), "ENDIF")
+	_, err = s.ExecuteLine("30 ENDIF")
+	require.NoError(t, err)
+	require.NoError(t, s.Scan())
+	require.NoError(t, s.Run())
+	require.Equal(t, "STOP\n42\n2\n", buf.String())
 }
 
 func TestSaveDelRenumScan(t *testing.T) {

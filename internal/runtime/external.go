@@ -4,7 +4,6 @@ import (
 	"fmt"
 
 	"github.com/willie68/gocomal/internal/parser"
-	"github.com/willie68/gocomal/internal/program"
 )
 
 func (stub *procInfo) isStatic() bool {
@@ -18,20 +17,9 @@ func (m *machine) loadExternal(stub *procInfo) (*procInfo, error) {
 	if cached := m.modules[stub]; cached != nil {
 		return cached, nil
 	}
-	file, err := m.evalString(stub.File)
+	img, file, err := m.compileFile(stub.File)
 	if err != nil {
 		return nil, err
-	}
-	if file == "" {
-		return nil, fmt.Errorf("Dateiname fehlt")
-	}
-	lines, err := readModule(file)
-	if err != nil {
-		return nil, err
-	}
-	img, err := compile(lines)
-	if err != nil {
-		return nil, fmt.Errorf("%s: %w", file, err)
 	}
 	if len(img.data) > 0 {
 		return nil, fmt.Errorf("%s: EXTERNAL ohne DATA", file)
@@ -53,13 +41,6 @@ func (m *machine) loadExternal(stub *procInfo) (*procInfo, error) {
 		m.modules[stub] = top
 	}
 	return top, nil
-}
-
-func readModule(path string) ([]program.Line, error) {
-	if program.IsBinaryPath(path) {
-		return program.ReadBinary(path)
-	}
-	return program.ParseFile(path)
 }
 
 func soleRoutine(img *programImage) (*procInfo, error) {

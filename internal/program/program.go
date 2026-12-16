@@ -3,12 +3,13 @@ package program
 
 import (
 	"bufio"
-	"bytes"
 	"fmt"
+	"io"
 	"os"
 	"sort"
 	"strings"
 
+	"github.com/willie68/gocomal/internal/parser"
 	"github.com/willie68/gocomal/internal/tokenizer"
 )
 
@@ -23,6 +24,7 @@ const (
 type Line struct {
 	Number int
 	Source string
+	lex    *Class
 }
 
 // Class ist das Ergebnis der Zeilenanalyse für die REPL.
@@ -35,7 +37,8 @@ type Class struct {
 
 // Program ist der Programmspeicher. Zeilennummern sind eindeutig.
 type Program struct {
-	lines map[int]Line
+	lines    map[int]Line
+	LastFile string // Letztes erfolgreiches LOAD, SAVE oder RUN mit Dateinamen.
 }
 
 func New() *Program {
@@ -62,19 +65,49 @@ func Classify(line string) (Class, error) {
 	if !ok {
 		return Class{Kind: KindDirect, Source: line, Tokens: tokens}, nil
 	}
-	end := tokens[0].Column - 1 + len(tokens[0].Text)
-	if end > len(line) {
-		end = len(line)
-	}
-	rest := strings.TrimSpace(line[end:])
-	if rest == "" {
+	if len(line) == len(tokens[0].Text) {
 		return Class{Kind: KindDelete, Number: n}, nil
 	}
 	return Class{Kind: KindStore, Number: n, Source: line, Tokens: tokens[1:]}, nil
 }
 
+// Line übernimmt die bereits tokenisierte Programmzeile.
+func (c Class) Line() Line {
+	return Line{Number: c.Number, Source: c.Source, lex: &c}
+}
+
+func (ln *Line) tokenize() error {
+	if ln.lex != nil && ln.lex.Source == ln.Source {
+		return nil
+	}
+	c, err := Classify(ln.Source)
+	if err != nil {
+		return fmt.Errorf("Syntaxfehler in %d: %w", ln.Number, err)
+	}
+	ln.lex = &c
+	return nil
+}
+
+// Parse teilt die unveränderlichen Token zwischen LIST, Syntaxprüfung und RUN.
+// Der Linker trägt Sprungziele ein, daher bekommt jeder Lauf einen eigenen Baum.
+func (ln Line) Parse() (parser.Stmt, []tokenizer.Token, error) {
+	if err := ln.tokenize(); err != nil {
+		return nil, nil, err
+	}
+	stmt, err := parser.Parse(ln.lex.Tokens)
+	if err != nil {
+		return nil, nil, fmt.Errorf("Syntaxfehler in %d: %w", ln.Number, err)
+	}
+	return stmt, ln.lex.Tokens, nil
+}
+
+func (p *Program) Store(ln Line) {
+	p.lines[ln.Number] = ln
+}
+
+// Set übernimmt auch ungeprüften Quelltext. Die Syntax prüft erst Parse.
 func (p *Program) Set(number int, source string) {
-	p.lines[number] = Line{Number: number, Source: source}
+	p.Store(Line{Number: number, Source: source})
 }
 
 func (p *Program) Delete(number int) {
@@ -102,26 +135,28 @@ func (p *Program) Renumber(start, step int) error {
 		if next > 9999 {
 			return fmt.Errorf("Zeilennummer muss zwischen 1 und 9999 liegen")
 		}
-		updated[i] = Line{Number: next, Source: replaceLineNumber(ln.Source, next)}
+		body := ln.Body()
+		if body == ln.Source {
+			body = " " + strings.TrimSpace(body)
+		}
+		updated[i] = Line{Number: next, Source: fmt.Sprintf("%d%s", next, body)}
+		if err := updated[i].tokenize(); err != nil {
+			return err
+		}
 		next += step
 	}
 	p.SetLines(updated)
 	return nil
 }
 
-func replaceLineNumber(source string, number int) string {
-	tokens, err := tokenizer.Tokenize(source)
-	if err != nil || len(tokens) == 0 {
-		return fmt.Sprintf("%d %s", number, strings.TrimSpace(source))
+// Body liefert den unveränderten Text hinter der Zeilennummer.
+func (ln Line) Body() string {
+	src := strings.TrimLeft(ln.Source, " \t")
+	body := strings.TrimLeft(src, "0123456789")
+	if body == src {
+		return ln.Source
 	}
-	if _, ok, _ := tokenizer.IsLineNumber(tokens[0]); !ok {
-		return fmt.Sprintf("%d %s", number, strings.TrimSpace(source))
-	}
-	end := tokens[0].Column - 1 + len(tokens[0].Text)
-	if end > len(source) {
-		end = len(source)
-	}
-	return fmt.Sprintf("%d%s", number, source[end:])
+	return body
 }
 
 func (p *Program) Clear() {
@@ -129,9 +164,9 @@ func (p *Program) Clear() {
 }
 
 func (p *Program) SetLines(lines []Line) {
-	p.lines = map[int]Line{}
+	p.Clear()
 	for _, ln := range lines {
-		p.lines[ln.Number] = ln
+		p.Store(ln)
 	}
 }
 
@@ -161,15 +196,20 @@ func (p *Program) List() string {
 
 // ParseSource liest Programmtext. Leerzeilen entfallen. Dieselbe Nummer ersetzt die vorherige Zeile.
 func ParseSource(src string) ([]Line, error) {
-	src = string(bytes.TrimPrefix([]byte(src), []byte{0xEF, 0xBB, 0xBF}))
-	sc := bufio.NewScanner(strings.NewReader(src))
-	buf := make([]byte, 0, 64*1024)
-	sc.Buffer(buf, 1024*1024)
-	acc := map[int]Line{}
+	return parseText(strings.NewReader(src))
+}
+
+func parseText(r io.Reader) ([]Line, error) {
+	sc := bufio.NewScanner(r)
+	sc.Buffer(make([]byte, 0, 4096), maxLineBytes)
+	p := New()
 	fileLine := 0
 	for sc.Scan() {
 		fileLine++
 		text := sc.Text()
+		if fileLine == 1 {
+			text = strings.TrimPrefix(text, "\uFEFF")
+		}
 		if strings.TrimSpace(text) == "" {
 			continue
 		}
@@ -179,9 +219,9 @@ func ParseSource(src string) ([]Line, error) {
 		}
 		switch class.Kind {
 		case KindStore:
-			acc[class.Number] = Line{Number: class.Number, Source: class.Source}
+			p.Store(class.Line())
 		case KindDelete:
-			delete(acc, class.Number)
+			p.Delete(class.Number)
 		default:
 			return nil, fmt.Errorf("Datei Zeile %d: Zeilennummer fehlt", fileLine)
 		}
@@ -189,15 +229,33 @@ func ParseSource(src string) ([]Line, error) {
 	if err := sc.Err(); err != nil {
 		return nil, err
 	}
-	p := &Program{lines: acc}
 	return p.Lines(), nil
+}
+
+// ReadFile liest den Programmtext oder bei .ccml das Binärformat.
+func ReadFile(path string) ([]Line, error) {
+	if !IsBinaryPath(path) {
+		return ParseFile(path)
+	}
+	lines, err := ReadBinary(path)
+	if err != nil {
+		return nil, err
+	}
+	// Im Binärformat sind nur Nummer und Quelltext enthalten.
+	for i := range lines {
+		if err := lines[i].tokenize(); err != nil {
+			return nil, err
+		}
+	}
+	return lines, nil
 }
 
 // ParseFile liest eine Textdatei wie ParseSource.
 func ParseFile(path string) ([]Line, error) {
-	b, err := os.ReadFile(path)
+	f, err := os.Open(path)
 	if err != nil {
 		return nil, fmt.Errorf("Datei %s: %w", path, err)
 	}
-	return ParseSource(string(b))
+	defer f.Close()
+	return parseText(f)
 }

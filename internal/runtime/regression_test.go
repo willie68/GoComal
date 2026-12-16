@@ -92,6 +92,48 @@ func TestNestedHandlerPropagation(t *testing.T) {
 `, "25\n")
 }
 
+func TestHandlerAcrossCallsAndContinue(t *testing.T) {
+	for _, pause := range []bool{false, true} {
+		lines, err := program.ParseSource(`10 TRAP
+20   outer
+30 HANDLER
+40   PRINT ERRLINE;ERRTEXT$
+50 ENDTRAP
+60 PRINT "done"
+70 PROC outer
+80   inner
+90 ENDPROC
+100 PROC inner
+120   IF 1 THEN PRINT 1/0
+130 ENDPROC`)
+		require.NoError(t, err)
+		p := program.New()
+		p.SetLines(lines)
+		if pause {
+			p.Set(110, "110 STOP")
+		}
+		env := NewEnv()
+		var buf bytes.Buffer
+		require.NoError(t, Run(p, env, &buf))
+		if pause {
+			require.Equal(t, "STOP\n", buf.String())
+			buf.Reset()
+			require.NoError(t, Continue(env, &buf, nil))
+		}
+		require.Equal(t, "120 Division durch 0\ndone\n", buf.String())
+	}
+}
+
+func TestRetryFromInlineSequence(t *testing.T) {
+	mustRun(t, `10 a:=0
+20 TRAP
+30 PRINT 4/a
+40 HANDLER
+50 a:=2; IF 1 THEN RETRY; PRINT "wrong"
+60 ENDTRAP
+70 PRINT "done"`, "2\ndone\n")
+}
+
 func TestScanRejectsInvalidContexts(t *testing.T) {
 	for _, tc := range []struct{ body, want string }{
 		{"20 IMPORT x", "IMPORT"},

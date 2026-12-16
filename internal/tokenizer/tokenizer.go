@@ -326,10 +326,6 @@ func (l *lexer) bump() rune {
 	return r
 }
 
-func (l *lexer) col() int {
-	return l.pos + 1
-}
-
 func (l *lexer) err(col int, msg string) error {
 	return &Error{Column: col, Msg: msg}
 }

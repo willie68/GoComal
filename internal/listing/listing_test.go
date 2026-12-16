@@ -13,6 +13,44 @@ func TestFormatLoop(t *testing.T) {
 	assert.Equal(t, "0010 LOOP\n0020   PRINT 1\n0030 ENDLOOP", Format(lines))
 }
 
+func TestExternalIsSingleLine(t *testing.T) {
+	lines, err := program.ParseSource(`
+10 PROC p EXTERNAL "p.cml"
+20 PROC outer
+30 FUNC f(n) DYNAMIC EXTERNAL "f.cml"
+40 PRINT f(1)
+50 ENDPROC
+60 PRINT 2
+`)
+	assert.NoError(t, err)
+	assert.Equal(t, `0010 PROC p EXTERNAL "p.cml"
+0020 PROC outer
+0030   FUNC f(n) DYNAMIC EXTERNAL "f.cml"
+0040   PRINT f(1)
+0050 ENDPROC
+0060 PRINT 2`, Format(lines))
+	for name, want := range map[string][2]int{"P": {10, 10}, "OUTER": {20, 50}, "F": {30, 30}} {
+		from, to, err := ProcSpan(lines, name)
+		assert.NoError(t, err)
+		assert.Equal(t, want, [2]int{from, to})
+	}
+}
+
+func TestReadOnlyKeyword(t *testing.T) {
+	lines, err := program.ParseSource(`10 open file 1,"x",random 32 read only; read only`)
+	assert.NoError(t, err)
+	assert.Equal(t, `0010 OPEN FILE 1, "x", RANDOM 32 READ ONLY;READ only`, Format(lines))
+}
+
+func TestListingAfterRenumber(t *testing.T) {
+	p := program.New()
+	p.Set(1, "  1 print mixedCase$ // Kommentar")
+	p.Set(2, "2 // ohne Anweisung")
+	assert.Equal(t, "0001 PRINT mixedCase$ // Kommentar\n0002 // ohne Anweisung", Format(p.Lines()))
+	assert.NoError(t, p.Renumber(1234, 10))
+	assert.Equal(t, "1234 PRINT mixedCase$ // Kommentar\n1244 // ohne Anweisung", Format(p.Lines()))
+}
+
 func TestFormatIndentsAndKeywords(t *testing.T) {
 	lines, err := program.ParseSource(`
 10 if a then

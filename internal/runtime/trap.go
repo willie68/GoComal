@@ -106,14 +106,38 @@ func (m *machine) run(pc int) error {
 	disarm := armEscape()
 	defer disarm()
 	clearEscape()
+	return m.runLoop(pc)
+}
+
+// step behandelt eine Zeile in Hauptprogramm, Routine und Fortsetzung gleich.
+// Bei verschachtelten Aufrufen zählt nur die innerste Unterbrechungsstelle.
+func (m *machine) step(pc int) (int, error) {
+	if m.escapeHit() {
+		m.noteStop(pc)
+		return 0, errEscape
+	}
+	next, err := m.execLine(pc)
+	switch {
+	case err == nil, errors.Is(err, errReturn), errors.Is(err, errEnd):
+		return next, err
+	case errors.Is(err, errEscape):
+		m.noteStop(pc)
+	case errors.Is(err, errStop):
+		m.noteStop(pc + 1)
+	default:
+		return m.trap(pc, err)
+	}
+	return next, err
+}
+
+func (m *machine) runLoop(pc int) error {
+	defer m.env.root().closeSelect()
 	for pc >= 0 && pc < len(m.image().stmts) {
-		if m.escapeHit() {
-			m.noteStop(pc)
-			m.saveCont()
-			return nil
+		next, err := m.step(pc)
+		if err == nil {
+			pc = next
+			continue
 		}
-		next, err := m.execLine(pc)
-		next, err = m.trap(pc, next, err)
 		if errors.Is(err, errReturn) {
 			if len(m.calls) == 0 {
 				return fmt.Errorf("RETURN außerhalb einer Prozedur")
@@ -121,38 +145,29 @@ func (m *machine) run(pc int) error {
 			pc = m.popCall()
 			continue
 		}
+		if errors.Is(err, errEscape) || errors.Is(err, errStop) {
+			m.saveCont()
+			return nil
+		}
+		if errors.Is(err, errEnd) {
+			if m.pendingRun != nil {
+				m.restart()
+				pc = 0
+				continue
+			}
+			m.env.root().cont = nil
+			return nil
+		}
+		// Nach CON gibt es für die unterbrochenen Aufrufe keinen
+		// Go-Aufrufstapel mehr. Den Fehler wie in invoke weiterreichen.
+		for len(m.calls) > 0 && err != nil {
+			pc = m.popCall() - 1
+			next, err = m.trap(pc, err)
+		}
 		if err != nil {
-			if errors.Is(err, errEscape) {
-				if !m.paused {
-					m.noteStop(pc)
-				}
-				m.saveCont()
-				return nil
-			}
-			if errors.Is(err, errStop) {
-				m.noteStop(pc + 1)
-				m.saveCont()
-				return nil
-			}
-			if errors.Is(err, errEnd) {
-				m.env.cont = nil
-				return nil
-			}
-			var le *lineError
-			if !errors.As(err, &le) {
-				le = &lineError{Line: m.image().lines[pc].Number, Err: err}
-			}
-			// Nach CON gibt es für die unterbrochenen Aufrufe keinen
-			// Go-Aufrufstapel mehr. Den Fehler wie in invoke weiterreichen.
-			for len(m.calls) > 0 && err != nil {
-				pc = m.popCall() - 1
-				next, err = m.trap(pc, pc+1, le)
-			}
-			if err != nil {
-				m.noteStop(pc)
-				m.saveCont()
-				return le
-			}
+			m.noteStop(pc)
+			m.saveCont()
+			return err
 		}
 		pc = next
 	}
@@ -160,35 +175,21 @@ func (m *machine) run(pc int) error {
 	return nil
 }
 
-func (m *machine) trap(pc, next int, err error) (int, error) {
-	if err == nil || errors.Is(err, errStop) || errors.Is(err, errEnd) || errors.Is(err, errReturn) || errors.Is(err, errEscape) {
-		return next, err
-	}
-	var gs *gotoSignal
-	if errors.As(err, &gs) {
-		return next, err
-	}
-	var rs *retrySignal
-	if errors.As(err, &rs) {
-		return next, err
+func (m *machine) trap(pc int, err error) (int, error) {
+	var le *lineError
+	if !errors.As(err, &le) {
+		le = &lineError{Line: m.image().lines[pc].Number, Err: err}
 	}
 	// Ein Fehler im HANDLER gehört zum nächsten äußeren TRAP.
 	for len(m.traps) > 0 && m.traps[len(m.traps)-1].handling {
 		m.traps = m.traps[:len(m.traps)-1]
 	}
 	if len(m.traps) == 0 {
-		return next, err
+		return 0, le
 	}
 	top := &m.traps[len(m.traps)-1]
-	msg := err.Error()
-	line := m.image().lines[pc].Number
-	var le *lineError
-	if errors.As(err, &le) {
-		msg = le.Err.Error()
-		line = le.Line
-	}
-	m.errText = msg
-	m.errLine = line
+	m.errText = le.Err.Error()
+	m.errLine = le.Line
 	m.errCode = 1
 	if top.handler < 0 {
 		after := top.after
@@ -223,12 +224,6 @@ func (m *machine) execEndTrap() (int, error) {
 	}
 	return m.retPC, nil
 }
-
-type retrySignal struct {
-	target int
-}
-
-func (r *retrySignal) Error() string { return "RETRY" }
 
 func (m *machine) execRetry() (int, error) {
 	if len(m.traps) == 0 || !m.traps[len(m.traps)-1].handling {
@@ -268,14 +263,12 @@ func Continue(env *Env, out io.Writer, in io.Reader) error {
 	}
 	c := env.cont
 	env.cont = nil
-	if out == nil {
-		out = io.Discard
-	}
 	m := &machine{
 		main: c.main, modules: c.modules, dataPos: c.dataPos,
 		env: c.env, fors: c.fors, cases: c.cases, traps: c.traps, calls: c.calls,
 		jump: c.jump, col: c.col, errText: c.errText, errLine: c.errLine,
-		errCode: c.errCode, escOn: c.escOn, out: out, in: in,
+		errCode: c.errCode, escOn: c.escOn,
 	}
+	m.useIO(out, in)
 	return m.run(c.pc)
 }

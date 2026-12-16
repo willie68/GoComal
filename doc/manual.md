@@ -31,7 +31,7 @@ Errors are printed as `err: …`.
 
 ## 2. The program
 
-A program line is a line number, one statement, and an optional comment. The number is only for editing. There is always one program in memory.
+Each `ENV` environment has its own program in memory. GoComal starts in `MAIN`. Line numbers determine the order of program lines.
 
 A line that starts with a number from 1 to 9999 is stored. The same number replaces the old line. A line that is only the number deletes it. A line is stored only when the parser accepts it.
 
@@ -49,11 +49,11 @@ Anything else runs at once: commands and single statements.
 7
 ```
 
-One statement per line. `//` starts a comment that runs to the end of the line. Inside a string, `//` stays text. `SAVE` and `LIST` keep comments.
+Use `;` to separate simple statements on one line. `//` starts a comment that runs to the end of the line. Inside a string, `//` stays text. `SAVE` and `LIST` keep comments.
 
 Keywords and names ignore case. `LIST` prints keywords in upper case, indents `IF`, loops, and `PROC`/`FUNC` by two spaces, and leaves names as they were typed. Line numbers are four digits.
 
-`RUN` and `SCAN` check the structure first. An open or crossed structure means nothing runs. Every `IF` needs `ENDIF`, every `CASE` an `ENDCASE`, every `FOR` an `ENDFOR` or `NEXT`, every `WHILE` an `ENDWHILE`, every `REPEAT` an `UNTIL`, every `LOOP` an `ENDLOOP`, every `PROC` an `ENDPROC`, and every `FUNC` an `ENDFUNC`. A procedure or label may occur only once. `SCAN` prints nothing when the structure is sound.
+`RUN` and `SCAN` check the structure first. An open or crossed structure means nothing runs. Multiline blocks need matching ends: `IF` and `ENDIF`, `CASE` and `ENDCASE`, `FOR` and `ENDFOR` or `NEXT`, `WHILE` and `ENDWHILE`, `REPEAT` and `UNTIL`, `LOOP` and `ENDLOOP`, `PROC` and `ENDPROC`, `FUNC` and `ENDFUNC`. An `EXTERNAL` declaration stands alone. `LIST name` shows just its declaration line. A procedure or label may occur only once. `SCAN` prints nothing when the structure is sound.
 
 ## 3. Variables
 
@@ -84,12 +84,13 @@ Strings are in double quotes. A quote inside the text is written twice: `"say ""
 Operators, from tightest to loosest:
 
 1. `^` and `↑`, right to left: `2^3^2` is 512
-2. `*`, `/`, `DIV`, `MOD`
-3. `+`, `-`, also as a sign. `+` joins strings
-4. `<`, `<=`, `=`, `>=`, `>`, `<>`, and `IN`
-5. `NOT`
-6. `AND` and `AND THEN`
-7. `OR`, `OR THEN`, and `EOR`
+2. Unary `+` and `-`: `-2^2` is −4, `(-2)^2` is 4, `2^-2` is 0.25
+3. `*`, `/`, `DIV`, `MOD`
+4. `+`, `-`. `+` joins strings
+5. `<`, `<=`, `=`, `>=`, `>`, `<>`, and `IN`
+6. `NOT`
+7. `AND` and `AND THEN`
+8. `OR`, `OR THEN`, and `EOR`
 
 `AND`, `OR`, `EOR`, and `NOT` are logical and yield 0 or 1. `EOR` is true when exactly one side is true. `DIV` divides toward 0: `-7 DIV 2` is −3. The second operand of `MOD` must be positive. Division by 0 is an error.
 
@@ -209,6 +210,8 @@ ENDIF
 ### FOR
 
 `FOR` counts through both ends. `STEP` sets the step, otherwise it is 1. `DOWNTO` counts downward and flips a given `STEP`: `FOR i#:=10 DOWNTO 0 STEP -1` therefore does not run. `ENDFOR` or `NEXT` closes the loop. The variable name after it is optional. If the start is already past the end, the body is skipped.
+
+A numeric array element can serve as the counter: `FOR a(9):=10 DOWNTO 0 STEP 2 PRINT a(9)`. The loop evaluates the indices once on entry. In a multiline loop, use `NEXT` alone or repeat the counter with the same index expressions (`NEXT a(9)`). The same applies to `ENDFOR`.
 
 The program prints `1`, `2`, and `3`.
 
@@ -398,6 +401,8 @@ Nested `PROC` and `FUNC` definitions are allowed only inside a procedure or func
 
 `s$(start:end)` is the substring. Positions start at 1 and both ends are included. Assignment pads the slice to its width and cuts excess with spaces.
 
+For an array, put the slice after the index. `PRINT a$(1)(1:2)` shows the first two characters of `a$(1)`. `a$(1)(1:2):="ab"` replaces them.
+
 The program prints `10`, `11`, `12345`, `234`, and `ab345`. Without `OF 5`, `"123456789"` would stay complete, and the last line would be `ab3456789`.
 
 ```
@@ -459,6 +464,8 @@ Here `before` is skipped. The program prints `after`.
 
 `OPEN FILE n,name$,READ` opens an existing file for reading. `OPEN FILE n,name$,WRITE` creates it and writes it from the start. `OPEN FILE n,name$,APPEND` opens an existing file and writes after the last value; a missing file is an error. `n` is an integer from 1 to 32767. The same number must not be open twice. `CLOSE FILE n,m` closes the named files. `CLOSE` without anything else closes all of them. `NEW`, `RUN`, and `EXIT` close them as well.
 
+GoComal reads sequential files one line at a time. `EOF(n)` checks for another line without consuming it. A read error such as an overlong line is reported when `READ FILE`, `INPUT FILE`, or `EOF` first reaches it, not at `OPEN`.
+
 `WRITE FILE n: a,b$` writes variables. An array without an index writes every element. `READ FILE n: a,b$` reads them back. An array without an index fills every element. The read pointer then stands after the last value read. `EOF(n)` is 1 when nothing follows. Reading past the end is an error. A file opened for reading accepts no writing, and a file opened for writing accepts no reading. To read what was just written, close the file and open it again with `READ`.
 
 `READ`/`WRITE` store each value on its own line. Numbers appear as they do with `PRINT`. Strings are in quotes. A quote inside the string is doubled. A line break is written as `\n`.
@@ -483,7 +490,7 @@ CLOSE
 
 The file `names.dat` appears in the working directory.
 
-`OPEN FILE n,name$,RANDOM length` opens a file with a fixed record length in bytes, from 1 to 65535. A missing file is created. `READONLY` forbids writing, `WRITEONLY` forbids reading. Every access names the record number, starting at 1. The record is replaced as a whole. If the contents do not fit, that is an error. A record number past the end fills the gap with empty records. For a `RANDOM` file, `EOF(n)` is 1 while no record exists yet.
+`OPEN FILE n,name$,RANDOM length` opens a file with a fixed record length in bytes, from 1 to 65535. A missing file is created unless opened for `READ ONLY`. `READ ONLY` or `READONLY` forbids writing, `WRITEONLY` forbids reading. Each access targets one record, numbered from 1. A write replaces the whole record. If the contents do not fit, that is an error. A record number past the end fills the gap with empty records. For a `RANDOM` file, `EOF(n)` is 1 while no record exists yet.
 
 ```
 OPEN FILE 2,"rnd.dat",RANDOM 32
@@ -526,10 +533,11 @@ PRINT "yes"
 | Command | Effect |
 | --- | --- |
 | `RUN` | Checks the structure and runs the program from the smallest line number. |
+| `RUN "file.cml"` | Loads, checks, and starts another program. |
 | `LIST` | Shows the program, a line range, or one `PROC`/`FUNC`. A file name writes the listing to a file. |
 | `AUTO` | Supplies line numbers while lines are typed. |
 | `NEW` | Clears the program. |
-| `LOAD` | Replaces the program with a file. Without a name, the last file from `LOAD` or `SAVE` is used. The run starts only with `RUN`. |
+| `LOAD` | Replaces the program with a file. Without a name, the last file from `LOAD`, `SAVE`, or `RUN` is used. The run starts only with `RUN`. |
 | `SAVE` | Writes the program. Without a name, the last file is used. `.cml` is text as `LIST` shows it, `.ccml` is binary. |
 | `ENTER` | Inserts the program lines of a text file. Lines with the same number are replaced; the rest stays. |
 | `DEL`, `DELETE` | Delete a line range. With a string, they delete a file. |
@@ -539,6 +547,8 @@ PRINT "yes"
 | `CON` | Continues after `STOP`, Ctrl+C, or an error that was not caught. |
 | `EXIT`, `QUIT` | At the prompt they leave GoComal. In a program `EXIT` leaves the nearest `LOOP`. `QUIT` exists only at the prompt. |
 | `ENV` | Switches the program in memory. Without a name it lists the environments. `MAIN` is the first one. |
+
+`RUN prog$+".cml"` evaluates the file name before switching programs. It works at the prompt and in a program, including with `.ccml` files. If the file is empty, unreadable, or fails syntax or structure checks, the current program stays in memory. A program can catch this error with `TRAP`. On success the new program starts with cleared variables and does not return to the caller. `RUN` without a file name is only available at the prompt.
 
 `LOAD`, `SAVE`, and `ENTER` take the file name in quotes or as a path. A device number as on the C64 is ignored. `LOAD` and `SAVE` without a name use the last successful name. If there is none yet, that is an error. `ENTER` reads only text and expects program lines.
 
@@ -625,6 +635,7 @@ Hello, World
 | `examples/multi.cml` | Several statements on one line |
 | `examples/opencomal/` | Fixed suite for OpenComal compatibility |
 | `examples/opencomal/assign.cml` | `:+`, `:-`, `EOR`, short-circuit, functions, arrays |
+| `examples/opencomal/compat.cml` | Powers, substrings of array elements, indexed `FOR` counters |
 | `examples/opencomal/loop.cml` | `LOOP`, `EXIT`, `EXIT WHEN`, `NULL` |
 | `examples/opencomal/params.cml` | `LOCAL`, `NAME`, a `PROC` parameter, `IMPORT _program:` |
 | `examples/opencomal/select.cml` | `SELECT OUTPUT`, `SELECT INPUT`, `DELETE` |

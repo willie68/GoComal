@@ -2,6 +2,8 @@ package runtime
 
 import (
 	"fmt"
+	"reflect"
+	"sort"
 
 	"github.com/willie68/gocomal/internal/parser"
 	"github.com/willie68/gocomal/internal/program"
@@ -23,41 +25,51 @@ type procInfo struct {
 }
 
 type programImage struct {
-	lines    []program.Line
-	stmts    []parser.Stmt
-	procs    map[string]*procInfo
-	data     []parser.Expr
-	dataLine []int
+	source *program.Program // Programmspeicher des Hauptprogramms, auch nach CON.
+	lines  []program.Line
+	stmts  []parser.Stmt
+	procs  map[string]*procInfo
+	data   []parser.Expr
 }
 
-// link setzt Sprungziele für mehrzeilige IF, FOR, WHILE und REPEAT.
-// Kurze Formen (Rumpf in derselben Zeile) bleiben außen vor.
+// link prüft Anweisungskontexte, verknüpft Blöcke und löst Marken auf.
 func link(img *programImage) error {
 	lines, stmts := img.lines, img.stmts
 	img.procs = map[string]*procInfo{}
 	var stack []frame
-	labels := map[string]struct {
+	type label struct {
 		index int
 		owner string
-	}{}
-	var gotos []*parser.GotoStmt
-	var gotoOwner []string
-	var restores []*parser.RestoreStmt
-	var restoreLine []int
+	}
+	type gotoRef struct {
+		stmt  *parser.GotoStmt
+		index int
+		owner string
+	}
+	type restoreRef struct {
+		stmt  *parser.RestoreStmt
+		index int
+	}
+	type dataRef struct {
+		index int
+		pos   int
+	}
+	labels := make(map[string]label)
+	var gotos []gotoRef
+	var restores []restoreRef
+	var data []dataRef
 	fail := func(i int, msg string) error {
 		return fmt.Errorf("Zeile %d: %s", lines[i].Number, msg)
 	}
 	for i, st := range stmts {
 		owner := procOwner(stack)
-		for _, st := range expandLine(st) {
+		linkStmt := func(st parser.Stmt) error {
 			if err := linkContext(st, stack, img.procs[owner]); err != nil {
 				return fail(i, err.Error())
 			}
 			switch s := st.(type) {
 			case *parser.IfStmt:
-				if s.Body == nil {
-					stack = append(stack, frame{kind: "IF", index: i, branches: []int{i}, elseAt: -1})
-				}
+				stack = append(stack, frame{kind: "IF", index: i, branches: []int{i}, elseAt: -1})
 			case *parser.ElifStmt:
 				fr, err := matchFrame(stack, i, "IF", "ELIF", lines)
 				if err != nil {
@@ -171,23 +183,21 @@ func link(img *programImage) error {
 					ts.Handler = -1
 				}
 			case *parser.ForStmt:
-				if s.Body == nil {
-					stack = append(stack, frame{kind: "FOR", index: i, elseAt: -1})
-				}
+				stack = append(stack, frame{kind: "FOR", index: i, elseAt: -1})
 			case *parser.EndForStmt:
 				fr, err := popFrame(&stack, i, "FOR", "ENDFOR", lines)
 				if err != nil {
 					return err
 				}
 				fs := stmts[fr.index].(*parser.ForStmt)
-				if s.Var != "" && s.Var != fs.Var {
-					return fail(i, fmt.Sprintf("ENDFOR %s passt nicht zu %s", s.Var, fs.Var))
+				// Die Angabe hinter NEXT ist eine Beschriftung, kein zweiter
+				// Zugriff: Indexausdrücke niemals zur Prüfung ausführen.
+				if s.Target.Name != "" && !reflect.DeepEqual(s.Target, fs.Target) {
+					return fail(i, fmt.Sprintf("ENDFOR %s passt nicht zu FOR %s (Name oder Index)", s.Target.Name, fs.Target.Name))
 				}
 				fs.After = i + 1
 			case *parser.WhileStmt:
-				if s.Body == nil {
-					stack = append(stack, frame{kind: "WHILE", index: i, elseAt: -1})
-				}
+				stack = append(stack, frame{kind: "WHILE", index: i, elseAt: -1})
 			case *parser.EndWhileStmt:
 				fr, err := popFrame(&stack, i, "WHILE", "ENDWHILE", lines)
 				if err != nil {
@@ -243,21 +253,14 @@ func link(img *programImage) error {
 				if _, ok := img.procs[s.Name]; ok {
 					return fail(i, "Name "+s.Name+" ist schon vergeben")
 				}
-				labels[s.Name] = struct {
-					index int
-					owner string
-				}{index: i, owner: owner}
+				labels[s.Name] = label{index: i, owner: owner}
 			case *parser.GotoStmt:
-				gotos = append(gotos, s)
-				gotoOwner = append(gotoOwner, owner)
+				gotos = append(gotos, gotoRef{stmt: s, index: i, owner: owner})
 			case *parser.DataStmt:
-				for _, e := range s.Exprs {
-					img.data = append(img.data, e)
-					img.dataLine = append(img.dataLine, i)
-				}
+				data = append(data, dataRef{index: i, pos: len(img.data)})
+				img.data = append(img.data, s.Exprs...)
 			case *parser.RestoreStmt:
-				restores = append(restores, s)
-				restoreLine = append(restoreLine, i)
+				restores = append(restores, restoreRef{stmt: s, index: i})
 			case *parser.RepeatStmt:
 				stack = append(stack, frame{kind: "REPEAT", index: i, elseAt: -1})
 			case *parser.UntilStmt:
@@ -277,9 +280,10 @@ func link(img *programImage) error {
 				s.Head = fr.index
 				stmts[fr.index].(*parser.LoopStmt).After = i + 1
 			}
-			if err := noteLeaf(nestedBody(st), i, owner, labels, img, lines, &gotos, &gotoOwner, &restores, &restoreLine); err != nil {
-				return err
-			}
+			return nil
+		}
+		if err := walkLine(st, linkStmt); err != nil {
+			return err
 		}
 	}
 	if len(stack) != 0 {
@@ -296,31 +300,32 @@ func link(img *programImage) error {
 		}
 		return fail(fr.index, msg)
 	}
-	for i, g := range gotos {
+	for _, ref := range gotos {
+		g := ref.stmt
 		lab, ok := labels[g.Name]
 		if !ok {
-			return fmt.Errorf("Zeile %d: Marke %s fehlt", lines[indexOf(stmts, g)].Number, g.Name)
+			return fail(ref.index, "Marke "+g.Name+" fehlt")
 		}
-		if lab.owner != gotoOwner[i] {
-			return fmt.Errorf("Zeile %d: GOTO verlässt %s", lines[indexOf(stmts, g)].Number, regionName(gotoOwner[i]))
+		if lab.owner != ref.owner {
+			return fail(ref.index, "GOTO verlässt "+regionName(ref.owner))
 		}
 		g.Target = lab.index
 	}
-	for i, r := range restores {
+	for _, ref := range restores {
+		r := ref.stmt
 		if r.Label == "" {
 			r.Pos = 0
 			continue
 		}
 		lab, ok := labels[r.Label]
 		if !ok {
-			return fmt.Errorf("Zeile %d: Marke %s fehlt", lines[restoreLine[i]].Number, r.Label)
+			return fail(ref.index, "Marke "+r.Label+" fehlt")
 		}
+		// RESTORE beginnt mit dem ersten DATA nach der gesamten Markenzeile.
+		d := sort.Search(len(data), func(d int) bool { return data[d].index > lab.index })
 		r.Pos = len(img.data)
-		for d, line := range img.dataLine {
-			if line > lab.index {
-				r.Pos = d
-				break
-			}
+		if d < len(data) {
+			r.Pos = data[d].pos
 		}
 	}
 	return nil
@@ -363,12 +368,8 @@ func regionName(owner string) string {
 	return owner
 }
 
-// linkContext prüft auch nicht ausgeführte Zweige und Kurzformen. Sequenzen
-// sind bereits von expandLine in einzelne Anweisungen zerlegt worden.
+// linkContext prüft auch nicht ausgeführte Zweige.
 func linkContext(st parser.Stmt, stack []frame, proc *procInfo) error {
-	for body := nestedBody(st); body != nil; body = nestedBody(st) {
-		st = body
-	}
 	switch s := st.(type) {
 	case *parser.ExitStmt:
 		for j := len(stack) - 1; j >= 0; j-- {
@@ -405,110 +406,31 @@ func linkContext(st parser.Stmt, stack []frame, proc *procInfo) error {
 	return nil
 }
 
-func expandLine(st parser.Stmt) []parser.Stmt {
-	if seq, ok := st.(*parser.SeqStmt); ok {
-		return seq.Stmts
-	}
-	return []parser.Stmt{st}
-}
-
-func nestedBody(st parser.Stmt) parser.Stmt {
-	switch s := st.(type) {
-	case *parser.IfStmt:
-		return s.Body
-	case *parser.ForStmt:
-		return s.Body
-	case *parser.WhileStmt:
-		return s.Body
-	default:
-		return nil
-	}
-}
-
-// noteLeaf merkt GOTO, DATA, RESTORE und Marken an, die im Rumpf einer Kurzform stehen.
-func noteLeaf(st parser.Stmt, i int, owner string, labels map[string]struct {
-	index int
-	owner string
-}, img *programImage, lines []program.Line, gotos *[]*parser.GotoStmt, gotoOwner *[]string, restores *[]*parser.RestoreStmt, restoreLine *[]int) error {
-	if st == nil {
-		return nil
-	}
+// walkLine besucht die Blätter in Quellreihenfolge. Nur die Langformen
+// von IF, FOR und WHILE öffnen selbst einen Block.
+func walkLine(st parser.Stmt, visit func(parser.Stmt) error) error {
 	switch s := st.(type) {
 	case *parser.IfStmt:
 		if s.Body != nil {
-			return noteLeaf(s.Body, i, owner, labels, img, lines, gotos, gotoOwner, restores, restoreLine)
+			return walkLine(s.Body, visit)
 		}
 	case *parser.ForStmt:
 		if s.Body != nil {
-			return noteLeaf(s.Body, i, owner, labels, img, lines, gotos, gotoOwner, restores, restoreLine)
+			return walkLine(s.Body, visit)
 		}
 	case *parser.WhileStmt:
 		if s.Body != nil {
-			return noteLeaf(s.Body, i, owner, labels, img, lines, gotos, gotoOwner, restores, restoreLine)
+			return walkLine(s.Body, visit)
 		}
 	case *parser.SeqStmt:
 		for _, sub := range s.Stmts {
-			if err := noteLeaf(sub, i, owner, labels, img, lines, gotos, gotoOwner, restores, restoreLine); err != nil {
+			if err := walkLine(sub, visit); err != nil {
 				return err
 			}
 		}
-	case *parser.GotoStmt:
-		*gotos = append(*gotos, s)
-		*gotoOwner = append(*gotoOwner, owner)
-	case *parser.DataStmt:
-		for _, e := range s.Exprs {
-			img.data = append(img.data, e)
-			img.dataLine = append(img.dataLine, i)
-		}
-	case *parser.RestoreStmt:
-		*restores = append(*restores, s)
-		*restoreLine = append(*restoreLine, i)
-	case *parser.LabelStmt:
-		if _, ok := labels[s.Name]; ok {
-			return fmt.Errorf("Zeile %d: Marke %s ist schon vergeben", lines[i].Number, s.Name)
-		}
-		if _, ok := img.procs[s.Name]; ok {
-			return fmt.Errorf("Zeile %d: Name %s ist schon vergeben", lines[i].Number, s.Name)
-		}
-		labels[s.Name] = struct {
-			index int
-			owner string
-		}{index: i, owner: owner}
+		return nil
 	}
-	return nil
-}
-
-func indexOf(stmts []parser.Stmt, g *parser.GotoStmt) int {
-	for i, st := range stmts {
-		if hasGoto(st, g) {
-			return i
-		}
-	}
-	return 0
-}
-
-func hasGoto(st parser.Stmt, g *parser.GotoStmt) bool {
-	if st == nil {
-		return false
-	}
-	if st == g {
-		return true
-	}
-	switch s := st.(type) {
-	case *parser.SeqStmt:
-		for _, sub := range s.Stmts {
-			if hasGoto(sub, g) {
-				return true
-			}
-		}
-	case *parser.IfStmt:
-		return hasGoto(s.Body, g)
-	case *parser.ForStmt:
-		return hasGoto(s.Body, g)
-	case *parser.WhileStmt:
-		return hasGoto(s.Body, g)
-	}
-	return false
+	return visit(st)
 }
 
 func openerName(closer string) string {

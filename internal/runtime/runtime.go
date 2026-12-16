@@ -236,28 +236,24 @@ var (
 	errEscape = errors.New("ESCAPE")
 )
 
-// Execute führt eine Direktanweisung aus.
-func Execute(stmt parser.Stmt, env *Env, out io.Writer) error {
-	return ExecuteInput(stmt, env, out, nil)
-}
-
-// ExecuteInput führt eine Direktanweisung aus. in liefert Zeilen für INPUT.
-func ExecuteInput(stmt parser.Stmt, env *Env, out io.Writer, in io.Reader) error {
+// ExecuteInProgram führt eine Direktanweisung mit Programmspeicher für RUN aus.
+func ExecuteInProgram(stmt parser.Stmt, p *program.Program, env *Env, out io.Writer, in io.Reader) error {
 	if stmt == nil {
 		return nil
 	}
 	if env == nil {
 		env = NewEnv()
 	}
-	if out == nil {
-		out = io.Discard
-	}
-	m := &machine{env: env, main: &programImage{}, escOn: true}
+	m := &machine{env: env, main: &programImage{source: p}, escOn: true}
 	m.useIO(out, in)
 	disarm := armEscape()
 	defer disarm()
 	clearEscape()
 	err := m.execInline(stmt)
+	if m.pendingRun != nil {
+		m.restart()
+		return m.runLoop(0)
+	}
 	var gs *gotoSignal
 	if errors.As(err, &gs) {
 		return fmt.Errorf("GOTO nur im Programm")
@@ -275,12 +271,16 @@ func Run(p *program.Program, env *Env, out io.Writer) error {
 
 // Scan prüft die Programmstruktur, ohne es auszuführen.
 func Scan(p *program.Program) error {
+	_, err := compileProgram(p)
+	return err
+}
+
+func compileProgram(p *program.Program) (*programImage, error) {
 	lines := p.Lines()
 	if len(lines) == 0 {
-		return fmt.Errorf("Kein Programm im Speicher")
+		return nil, fmt.Errorf("Kein Programm im Speicher")
 	}
-	_, err := compile(lines)
-	return err
+	return compile(lines)
 }
 
 // RunInput ist Run mit einer Eingabequelle für INPUT.
@@ -288,39 +288,74 @@ func RunInput(p *program.Program, env *Env, out io.Writer, in io.Reader) error {
 	if env == nil {
 		env = NewEnv()
 	}
-	if out == nil {
-		out = io.Discard
-	}
 	env.Clear()
-	lines := p.Lines()
-	if len(lines) == 0 {
-		return fmt.Errorf("Kein Programm im Speicher")
-	}
-	img, err := compile(lines)
+	img, err := compileProgram(p)
 	if err != nil {
 		return err
 	}
+	img.source = p
 	m := &machine{main: img, modules: make(map[*procInfo]*procInfo), env: env, escOn: true}
 	m.useIO(out, in)
-	defer env.root().closeSelect()
 	return m.run(0)
+}
+
+// compileFile prüft das Ziel von RUN und EXTERNAL vor dem Wechsel.
+func (m *machine) compileFile(file parser.Expr) (*programImage, string, error) {
+	path, err := m.evalString(file)
+	if err != nil {
+		return nil, "", err
+	}
+	if path == "" {
+		return nil, "", fmt.Errorf("Dateiname fehlt")
+	}
+	lines, err := program.ReadFile(path)
+	if err != nil {
+		return nil, "", err
+	}
+	img, err := compile(lines)
+	if err != nil {
+		return nil, "", fmt.Errorf("%s: %w", path, err)
+	}
+	return img, path, nil
+}
+
+func (m *machine) runFile(file parser.Expr) error {
+	img, path, err := m.compileFile(file)
+	if err != nil {
+		return err
+	}
+	if len(img.lines) == 0 {
+		return fmt.Errorf("%s: kein Programm", path)
+	}
+	// Erst nach erfolgreicher Prüfung ersetzen. END verlässt alle Aufrufe
+	// und TRAP-Blöcke, bevor die Hauptschleife das neue Programm startet.
+	img.source = m.main.source
+	if img.source != nil {
+		img.source.SetLines(img.lines)
+		img.source.LastFile = path
+	}
+	m.pendingRun = img
+	return errEnd
+}
+
+func (m *machine) restart() {
+	root, out, in := m.env.root(), m.screen, m.keyboard
+	// INPUT kann schon weitere Zeilen der Standardeingabe gepuffert haben.
+	reader := m.reader
+	if root.selIn != nil {
+		reader = nil
+	}
+	root.Clear()
+	*m = machine{main: m.pendingRun, modules: make(map[*procInfo]*procInfo), env: root, escOn: true, reader: reader}
+	m.useIO(out, in)
 }
 
 func compile(lines []program.Line) (*programImage, error) {
 	stmts := make([]parser.Stmt, len(lines))
 	for i, ln := range lines {
-		toks, err := tokenizer.Tokenize(ln.Source)
+		st, _, err := ln.Parse()
 		if err != nil {
-			return nil, fmt.Errorf("Syntaxfehler in %d: %s", ln.Number, err.Error())
-		}
-		if len(toks) > 0 {
-			if _, ok, _ := tokenizer.IsLineNumber(toks[0]); ok {
-				toks = toks[1:]
-			}
-		}
-		st, err := parser.Parse(toks)
-		if err != nil {
-			return nil, fmt.Errorf("Syntaxfehler in %d: %s", ln.Number, err.Error())
+			return nil, err
 		}
 		stmts[i] = st
 	}
@@ -340,6 +375,7 @@ type caseFrame struct {
 
 type forFrame struct {
 	name  string
+	index []int
 	to    Value
 	step  Value
 	head  int
@@ -363,6 +399,7 @@ func (g *gotoSignal) Error() string { return "GOTO" }
 
 type machine struct {
 	main          *programImage
+	pendingRun    *programImage
 	modules       map[*procInfo]*procInfo
 	env           *Env
 	out           io.Writer
@@ -396,18 +433,6 @@ func (m *machine) image() *programImage {
 	return m.main
 }
 
-func (m *machine) afterInline(pc int, err error) (int, error) {
-	var gs *gotoSignal
-	if errors.As(err, &gs) {
-		return gs.target, nil
-	}
-	var rs *retrySignal
-	if errors.As(err, &rs) {
-		return rs.target, nil
-	}
-	return pc + 1, err
-}
-
 func (m *machine) execLine(pc int) (int, error) {
 	m.leaveBlocks(pc)
 	m.retPC = pc + 1
@@ -416,16 +441,6 @@ func (m *machine) execLine(pc int) (int, error) {
 		fmt.Fprintln(m.out, img.lines[pc].Source)
 	}
 	switch s := img.stmts[pc].(type) {
-	case nil:
-		return pc + 1, nil
-	case *parser.PrintStmt, *parser.ZoneStmt, *parser.ImportStmt, *parser.AssignStmt, *parser.StopStmt, *parser.EndStmt,
-		*parser.CallStmt, *parser.ReturnStmt, *parser.DimStmt, *parser.LocalStmt, *parser.InputStmt,
-		*parser.ReadStmt, *parser.RestoreStmt, *parser.DataStmt, *parser.LabelStmt, *parser.GotoStmt,
-		*parser.OpenStmt, *parser.CloseStmt, *parser.ReadFileStmt, *parser.WriteStmt,
-		*parser.SeqStmt, *parser.TrapEscStmt, *parser.SelectStmt, *parser.DirStmt,
-		*parser.DeleteStmt, *parser.OsStmt, *parser.PathStmt, *parser.UnitStmt,
-		*parser.TraceStmt, *parser.PageStmt, *parser.CursorStmt:
-		return m.afterInline(pc, m.execInline(img.stmts[pc]))
 	case *parser.ProcStmt:
 		if s.After < 0 {
 			return 0, fmt.Errorf("unvollständige Anweisung")
@@ -441,10 +456,9 @@ func (m *machine) execLine(pc int) (int, error) {
 		}
 		return 0, errReturn
 	case *parser.IfStmt:
-		if s.Body != nil {
-			return m.afterInline(pc, m.execInline(s))
+		if s.Body == nil {
+			return m.execIf(pc, s)
 		}
-		return m.execIf(pc, s)
 	case *parser.ElifStmt:
 		return m.execElif(pc, s)
 	case *parser.ElseStmt:
@@ -473,18 +487,15 @@ func (m *machine) execLine(pc int) (int, error) {
 		return m.execHandler(s)
 	case *parser.EndTrapStmt:
 		return m.execEndTrap()
-	case *parser.RetryStmt:
-		return m.execRetry()
 	case *parser.ForStmt:
-		if s.Body != nil {
-			return m.afterInline(pc, m.execInline(s))
+		if s.Body == nil {
+			return m.execFor(pc, s)
 		}
-		return m.execFor(pc, s)
 	case *parser.EndForStmt:
-		return m.execEndFor(s)
+		return m.execEndFor(pc)
 	case *parser.WhileStmt:
 		if s.Body != nil {
-			return m.afterInline(pc, m.execInline(s))
+			break
 		}
 		if s.After < 0 {
 			return 0, fmt.Errorf("unvollständige Anweisung")
@@ -529,20 +540,16 @@ func (m *machine) execLine(pc int) (int, error) {
 			return 0, fmt.Errorf("unvollständige Anweisung")
 		}
 		return s.Head, nil
-	case *parser.ExitStmt:
-		leave, err := m.leaveLoop(s)
-		if err != nil || !leave {
-			if err != nil {
-				return 0, err
-			}
-			return pc + 1, nil
-		}
-		return m.loopAfter(s)
-	case *parser.NullStmt:
-		return pc + 1, nil
-	default:
-		return 0, fmt.Errorf("unvollständige Anweisung")
 	}
+
+	// Einfache Anweisungen und Kurzformen laufen wie im Direktmodus.
+	// Ein Sprung beendet dabei auch eine umschließende Sequenz.
+	err := m.execInline(img.stmts[pc])
+	var jump *gotoSignal
+	if errors.As(err, &jump) {
+		return jump.target, nil
+	}
+	return pc + 1, err
 }
 
 func (m *machine) execInline(stmt parser.Stmt) error {
@@ -591,7 +598,7 @@ func (m *machine) execInline(stmt parser.Stmt) error {
 	case *parser.RestoreStmt:
 		m.dataPos = s.Pos
 		return nil
-	case *parser.DataStmt, *parser.LabelStmt:
+	case nil, *parser.NullStmt, *parser.DataStmt, *parser.LabelStmt:
 		return nil
 	case *parser.GotoStmt:
 		if s.Target < 0 {
@@ -633,9 +640,11 @@ func (m *machine) execInline(stmt parser.Stmt) error {
 		if err != nil {
 			return err
 		}
-		return &retrySignal{target: next}
+		return &gotoSignal{target: next}
 	case *parser.StopStmt:
 		return m.doStop(s)
+	case *parser.RunStmt:
+		return m.runFile(s.File)
 	case *parser.EndStmt:
 		return errEnd
 	case *parser.TrapEscStmt:
@@ -657,8 +666,6 @@ func (m *machine) execInline(stmt parser.Stmt) error {
 			return err
 		}
 		return &gotoSignal{target: target}
-	case *parser.NullStmt:
-		return nil
 	case *parser.SeqStmt:
 		for _, sub := range s.Stmts {
 			if err := m.execInline(sub); err != nil {
@@ -816,49 +823,24 @@ func (m *machine) execFor(pc int, s *parser.ForStmt) (int, error) {
 	if s.After < 0 {
 		return 0, fmt.Errorf("unvollständige Anweisung")
 	}
-	_, to, step, err := m.startFor(s)
-	if err != nil {
-		return 0, err
-	}
-	cur, err := m.env.Get(s.Var)
-	if err != nil {
-		return 0, err
-	}
-	done, err := past(cur, to, step)
+	frame, done, err := m.startFor(s)
 	if err != nil {
 		return 0, err
 	}
 	if done {
 		return s.After, nil
 	}
-	m.fors = append(m.fors, forFrame{name: s.Var, to: to, step: step, head: pc, after: s.After})
+	frame.head, frame.after = pc, s.After
+	m.fors = append(m.fors, frame)
 	return pc + 1, nil
 }
 
-func (m *machine) execEndFor(s *parser.EndForStmt) (int, error) {
-	if len(m.fors) == 0 {
+func (m *machine) execEndFor(pc int) (int, error) {
+	if len(m.fors) == 0 || m.fors[len(m.fors)-1].after != pc+1 {
 		return 0, fmt.Errorf("ENDFOR ohne FOR")
 	}
 	top := m.fors[len(m.fors)-1]
-	if s.Var != "" && s.Var != top.name {
-		return 0, fmt.Errorf("ENDFOR %s passt nicht zu %s", s.Var, top.name)
-	}
-	cur, err := m.env.Get(top.name)
-	if err != nil {
-		return 0, err
-	}
-	next, err := addValues(cur, top.step)
-	if err != nil {
-		return 0, err
-	}
-	if err := m.env.Set(top.name, next); err != nil {
-		return 0, err
-	}
-	cur, err = m.env.Get(top.name)
-	if err != nil {
-		return 0, err
-	}
-	done, err := past(cur, top.to, top.step)
+	done, err := top.advance(m.env)
 	if err != nil {
 		return 0, err
 	}
@@ -870,43 +852,58 @@ func (m *machine) execEndFor(s *parser.EndForStmt) (int, error) {
 }
 
 func (m *machine) forInline(s *parser.ForStmt) error {
-	_, to, step, err := m.startFor(s)
-	if err != nil {
-		return err
-	}
-	for {
+	frame, done, err := m.startFor(s)
+	for err == nil && !done {
 		if m.escapeHit() {
 			return errEscape
-		}
-		cur, err := m.env.Get(s.Var)
-		if err != nil {
-			return err
-		}
-		done, err := past(cur, to, step)
-		if err != nil {
-			return err
-		}
-		if done {
-			return nil
 		}
 		if err := m.execInline(s.Body); err != nil {
 			return err
 		}
-		cur, err = m.env.Get(s.Var)
-		if err != nil {
-			return err
-		}
-		next, err := addValues(cur, step)
-		if err != nil {
-			return err
-		}
-		if err := m.env.Set(s.Var, next); err != nil {
-			return err
-		}
+		done, err = frame.advance(m.env)
 	}
+	return err
 }
 
-func (m *machine) startFor(s *parser.ForStmt) (from, to, step Value, err error) {
+func (f *forFrame) set(env *Env, v Value) error {
+	if len(f.index) != 0 {
+		return env.setIndex(f.name, f.index, v)
+	}
+	return env.Set(f.name, v)
+}
+
+func (f *forFrame) advance(env *Env) (bool, error) {
+	var cur Value
+	var err error
+	if len(f.index) != 0 {
+		cur, err = env.getIndex(f.name, f.index)
+	} else {
+		cur, err = env.Get(f.name)
+	}
+	if err != nil {
+		return false, err
+	}
+	next, err := addValues(cur, f.step)
+	if err != nil {
+		return false, err
+	}
+	if err := f.set(env, next); err != nil {
+		return false, err
+	}
+	return past(next, f.to, f.step)
+}
+
+func (m *machine) startFor(s *parser.ForStmt) (f forFrame, done bool, err error) {
+	f.name = s.Target.Name
+	if err = m.rejectNameWrite(f.name); err != nil {
+		return
+	}
+	// Auch nach STOP/CON bleibt der beim Eintritt gewählte Index fest.
+	f.index, err = m.intArgs(s.Target.Index)
+	if err != nil {
+		return
+	}
+	var from, to, step Value
 	from, err = m.eval(s.From)
 	if err != nil {
 		return
@@ -933,23 +930,26 @@ func (m *machine) startFor(s *parser.ForStmt) (from, to, step Value, err error) 
 	} else {
 		step = Value{Kind: valInt, Int: 1}
 	}
-	from, err = coerce(s.Var, from)
+	from, err = coerce(f.name, from)
 	if err != nil {
 		return
 	}
-	to, err = coerce(s.Var, to)
+	f.to, err = coerce(f.name, to)
 	if err != nil {
 		return
 	}
-	step, err = coerce(s.Var, step)
+	f.step, err = coerce(f.name, step)
 	if err != nil {
 		return
 	}
-	if isZero(step) {
+	if isZero(f.step) {
 		err = fmt.Errorf("Schrittweite 0")
 		return
 	}
-	err = m.env.Set(s.Var, from)
+	if err = f.set(m.env, from); err != nil {
+		return
+	}
+	done, err = past(from, f.to, f.step)
 	return
 }
 
@@ -1023,7 +1023,11 @@ func (m *machine) eval(e parser.Expr) (Value, error) {
 		}
 		return m.env.getIndex(x.Name, ix)
 	case *parser.SubstrExpr:
-		return m.substr(x.Name, nil, x.Start, x.End)
+		base, err := m.evalString(x.Base)
+		if err != nil {
+			return Value{}, err
+		}
+		return m.sliceString(base, x.Start, x.End)
 	case *parser.BuiltinExpr:
 		return m.evalBuiltin(x)
 	case *parser.EodExpr:
